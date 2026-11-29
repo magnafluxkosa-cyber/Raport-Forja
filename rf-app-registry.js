@@ -18,7 +18,7 @@
               page('rapoarte-sectie','RAPOARTE SECȚIE MAXIPRESA'), page('rapoarte-sectie-forja','RAPOARTE SECȚIE FORJA'), page('norme-forja','NORME FORJA'), page('raport-forja','Raport forja'), page('numeralkod','NUMERALKOD'), page('intrari-otel','INTRĂRI OȚEL'), page('debitate','DEBITATE'), page('operator-debitare','OPERATOR DEBITARE'), page('forjate','FORJATE'), page('eficienta','EFICIENȚĂ'), page('program-utilaje','PROGRAM UTILAJE')
             ]},
             { key:'group-forja-zale', buttonKey:'group-forja-zale', label:'URMĂRIRE ZALE', sectionId:'forjaZale', layout:'zale-columns', leadItems:[
-              page('livrari-zale','LIVRĂRI ZALE'), page('centralizator-livrari-zale','CENTRALIZATOR LIVRĂRI'), page('trasabilitate-lot','TRASABILITATE LOT (QR)')
+              page('livrari-zale','LIVRĂRI ZALE'), page('centralizator-livrari-zale','CENTRALIZATOR LIVRĂRI')
             ], leftItems:[
               page('zale-9k-6628-29','9K-6628/29'), page('zale-229-6909-10','229-6909/10'), page('zale-503-0761-62','503-0761/62'), page('zale-106-1625-26','106-1625/26'), page('zale-378-8241-42','378-8241/42'), page('zale-248-2307-08','248-2307/08'), page('zale-417-3595-96','417-3595/96'), page('zale-418-2091-92','418-2091/92')
             ], rightItems:[
@@ -26,6 +26,9 @@
             ]},
             { key:'group-forja-inventar', buttonKey:'group-forja-inventar', label:'INVENTAR', sectionId:'forjaInventar', layout:'subgrid', items:[
               page('inventar-otel','INVENTAR OȚEL'), page('inventar-debitat','INVENTAR DEBITAT'), page('inventar-forjat','INVENTAR FORJAT'), page('stoc-ramas-teoretic','STOC RĂMAS TEORETIC'), page('piese-ramase-forjate','PIESE RĂMASE FORJATE')
+            ]},
+            { key:'group-forja-trasabilitate', buttonKey:'group-forja-trasabilitate', label:'TRASABILITATE', sectionId:'forjaTrasabilitate', layout:'subgrid', items:[
+              page('trasabilitate-lot','TRASABILITATE LOT (QR)','lot.html')
             ]},
             { key:'urmarire-utilaje', buttonKey:'urmarire-utilaje', label:'URMĂRIRE UTILAJE', directPage:page('urmarire-utilaje','URMĂRIRE UTILAJE') }
           ]
