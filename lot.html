@@ -73,7 +73,8 @@ const normRep=x=>String(x||'').toUpperCase().replace(/\s+/g,'').replace(/^SK-/,'
 const cat=x=>{const m=String(x||'').toUpperCase().match(/([A-Z]{3})\s*$/);return m?m[1]:'';};
 const letters=x=>String(x||'').toUpperCase().replace(/[^A-Z]/g,'');
 // date -> ISO yyyy-mm-dd; accepts yyyy-mm-dd, dd.mm.yyyy and mm.dd.yyyy (when day>12 is second)
-function iso(x){x=String(x||'').trim();let m=x.match(/^(\d{4})-(\d{2})-(\d{2})/);if(m)return m[0];m=x.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})$/);if(!m)return '';let a=+m[1],b=+m[2];let d=a,mo=b;if(b>12&&a<=12){d=b;mo=a;}return m[3]+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0');}
+function iso(x){x=String(x||'').trim();let m=x.match(/^(\d{4})-(\d{2})-(\d{2})/);if(m)return m[0];m=x.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})$/);if(!m)return '';let a=+m[1],b=+m[2];let d=a,mo=b;if(b>12&&a<=12){d=b;mo=a;}const mk=(dd,mm)=>m[3]+'-'+String(mm).padStart(2,'0')+'-'+String(dd).padStart(2,'0');let r=mk(d,mo);if(r>TOMORROW&&a<=12&&b<=12&&mk(b,a)<=TOMORROW)r=mk(b,a);return r;}
+const TOMORROW=new Date(Date.now()+864e5).toISOString().slice(0,10);
 const ro=i=>i?i.slice(8,10)+'.'+i.slice(5,7)+'.'+i.slice(0,4):'';
 async function doc(k){const {data,error}=await sb.from('rf_documents').select('content').eq('doc_key',k).maybeSingle();if(error)throw error;return data?.content||{};}
 
@@ -92,12 +93,17 @@ async function load(){
  const liv=new Map();for(const l of Lv){const k=l.rep+'|'+l.tr;if(!liv.has(k)||l.d<liv.get(k))liv.set(k,l.d);}
  D={F,T,M,A,liv};$('status').textContent='';return D;
 }
-function lotOf(D,rep,c){const f=x=>x.rep===rep&&x.cat===c;return {F:D.F.filter(f),T:D.T.filter(f),M:D.M.filter(f),A:D.A.filter(f)};}
+function lotOf(D,rep,c){const f=x=>x.rep===rep&&x.cat===c;const L={F:D.F.filter(f),T:D.T.filter(f),M:D.M.filter(f),A:D.A.filter(f),est:false};
+ if(!L.F.length){// Forjate nu are codul CAT corect: estimăm după marcaj și perioada dinaintea TT/Magnaflux
+  const after=[...L.T,...L.M].map(x=>x.d).filter(Boolean).sort();const mars=new Set([...L.T,...L.M,...L.A].map(x=>x.mar).filter(Boolean));
+  if(after.length&&mars.size){const end=after[after.length-1],start=new Date(new Date(after[0]).getTime()-21*864e5).toISOString().slice(0,10);
+   L.F=D.F.filter(x=>x.rep===rep&&mars.has(x.mar)&&x.d>=start&&x.d<=end);L.est=L.F.length>0;}}
+ return L;}
 function sums(D,rep,c){const L=lotOf(D,rep,c);const s=a=>a.reduce((t,x)=>t+(x.buc||0),0);
  const amb=s(L.A),livrat=L.A.filter(x=>D.liv.has(rep+'|'+x.tr)).reduce((t,x)=>t+x.buc,0);
  const dates=[...L.F,...L.T,...L.M,...L.A].map(x=>x.d).filter(Boolean).sort();
  const mar=[...new Set([...L.F,...L.T,...L.M,...L.A].map(x=>x.mar).filter(Boolean))];
- return {L,forjat:s(L.F),tt:s(L.T),ctrl:L.M.reduce((t,x)=>t+x.ctrl,0),acc:L.M.reduce((t,x)=>t+x.acc,0),reb:L.M.reduce((t,x)=>t+x.reb,0),amb,livrat,first:dates[0]||'',last:dates[dates.length-1]||'',mar};}
+ return {L,est:L.est,forjat:s(L.F),tt:s(L.T),ctrl:L.M.reduce((t,x)=>t+x.ctrl,0),acc:L.M.reduce((t,x)=>t+x.acc,0),reb:L.M.reduce((t,x)=>t+x.reb,0),amb,livrat,first:dates[0]||'',last:dates[dates.length-1]||'',mar};}
 function stage(s){if(s.livrat&&s.livrat>=s.amb&&s.amb)return ['livrat','ok'];if(s.amb)return ['ambalare / transport','on'];if(s.ctrl)return ['după magnaflux','on'];if(s.tt)return ['după TT','on'];if(s.forjat)return ['forjat, netratat','w'];return ['—',''];}
 
 async function overview(){
@@ -109,7 +115,7 @@ async function overview(){
  $('view').innerHTML=`<div class="card"><h2>Stoc pe etape · loturi active în ultimele 120 de zile</h2>
  <p class="muted">Un lot = reper + cod CAT (marcajul matriței e afișat lângă). Cifrele sunt adunate din ce au scris secțiile; unde nu se potrivesc, apasă pe lot ca să vezi de unde vine diferența.</p>
  <div class="scroll"><table><thead><tr><th>Reper</th><th>Lot</th><th>Ultima mișcare</th><th class="n">Forjat</th><th class="n">TT</th><th class="n">Magnaflux OK</th><th class="n">Rebut MX</th><th class="n">Ambalat</th><th class="n">Livrat</th><th>Unde e</th></tr></thead><tbody>
- ${list.map(x=>{const [t,c]=stage(x);return `<tr class="click" data-r="${esc(x.rep)}" data-l="${esc(x.c)}"><td>${esc(x.rep)}</td><td><b>${esc((x.mar[0]||'?')+'-'+x.c)}</b>${x.mar.length>1?' <span class="pill w" title="Marcaje diferite între secții">'+esc(x.mar.join('/'))+'</span>':''}</td><td>${ro(x.last)}</td><td class="n">${fmt(x.forjat)}</td><td class="n">${fmt(x.tt)}</td><td class="n">${fmt(x.acc)}</td><td class="n">${fmt(x.reb)}</td><td class="n">${fmt(x.amb)}</td><td class="n">${fmt(x.livrat)}</td><td><span class="pill ${c}">${t}</span></td></tr>`}).join('')}
+ ${list.map(x=>{const [t,c]=stage(x);return `<tr class="click" data-r="${esc(x.rep)}" data-l="${esc(x.c)}"><td>${esc(x.rep)}</td><td><b>${esc((x.mar[0]||'?')+'-'+x.c)}</b>${x.mar.length>1?' <span class="pill w" title="Marcaje diferite între secții">'+esc(x.mar.join('/'))+'</span>':''}</td><td>${ro(x.last)}</td><td class="n">${x.est?'≈ ':''}${fmt(x.forjat)}</td><td class="n">${fmt(x.tt)}</td><td class="n">${fmt(x.acc)}</td><td class="n">${fmt(x.reb)}</td><td class="n">${fmt(x.amb)}</td><td class="n">${fmt(x.livrat)}</td><td><span class="pill ${c}">${t}</span></td></tr>`}).join('')}
  </tbody><tfoot><tr><th colspan="3">Total (${list.length} loturi, ${reps.length} repere)</th><th class="n">${fmt(tot('forjat'))}</th><th class="n">${fmt(tot('tt'))}</th><th class="n">${fmt(tot('acc'))}</th><th class="n">${fmt(tot('reb'))}</th><th class="n">${fmt(tot('amb'))}</th><th class="n">${fmt(tot('livrat'))}</th><th></th></tr></tfoot></table></div></div>`;
 }
 
@@ -131,13 +137,14 @@ async function lotView(rep,c){
  if(s.forjat&&s.tt>s.forjat*1.02)warns.push('La TT apar mai multe bucăți ('+fmt(s.tt)+') decât s-au forjat ('+fmt(s.forjat)+').');
  if(s.ctrl&&s.tt&&s.ctrl>s.tt*1.02)warns.push('La Magnaflux s-au controlat mai multe bucăți ('+fmt(s.ctrl)+') decât au trecut prin TT ('+fmt(s.tt)+').');
  if(s.amb&&s.acc&&s.amb>s.acc*1.02)warns.push('S-au ambalat mai multe bucăți ('+fmt(s.amb)+') decât au fost acceptate la Magnaflux ('+fmt(s.acc)+').');
- if(!s.forjat)warns.push('Lotul nu apare în Forjate cu acest cod CAT (în Forjate codul se ia din coloana cod CAT).');
+ if(s.est)warns.push('În Forjate lotul nu apare cu codul CAT '+c+' (acolo e trecut alt cod, de obicei NNA). Bucățile forjate sunt estimate după marcajul matriței ('+s.mar.join('/')+') în cele 3 săptămâni dinaintea TT.');
+ else if(!s.forjat)warns.push('Lotul nu apare în Forjate (nici după cod CAT, nici după marcaj).');
  const st=(t,v,sub,cls)=>`<div class="st ${cls}"><span>${t}</span><b>${v}</b><small>${sub||''}</small></div>`;
  const tb=(head,rows)=>rows.length?`<div class="scroll"><table><thead><tr>${head.map(h=>`<th${/^#/.test(h)?' class="n"':''}>${esc(h.replace(/^#/,''))}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`:'<p class="muted">Nicio înregistrare.</p>';
  const byD=a=>[...a].sort((x,y)=>x.d.localeCompare(y.d));
  const trs=[...new Set(L.A.map(x=>x.tr))];
  $('view').innerHTML=`
- <div class="flow">${st('Forjat',fmt(s.forjat),L.F.length?ro(byD(L.F)[0].d)+' – '+ro(byD(L.F).at(-1).d):'',s.forjat?'done':'')}
+ <div class="flow">${st('Forjat'+(s.est?' (estimat)':''),(s.est?'≈ ':'')+fmt(s.forjat),L.F.length?ro(byD(L.F)[0].d)+' – '+ro(byD(L.F).at(-1).d):'',s.forjat?'done':'')}
  ${st('Tratament termic',fmt(s.tt),L.T.length?L.T.length+' înregistrări':'',s.tt?'done':'')}
  ${st('Duritate',hb.length?Math.round(Math.min(...hb))+'–'+Math.round(Math.max(...hb))+' HB':'—',H===null?'nu s-a putut citi':hb.length+' măsurători',hb.length?'done':'')}
  ${st('Magnaflux OK',fmt(s.acc),s.ctrl?'din '+fmt(s.ctrl)+' · rebut '+fmt(s.reb):'',s.ctrl?'done':'')}
@@ -146,7 +153,7 @@ async function lotView(rep,c){
  ${warns.map(w=>`<div class="warn">${esc(w)}</div>`).join('')}
  <div class="grid2">
  <div>
- <div class="card"><h3>Forjă</h3>${tb(['Data','Schimb','Ciocan','Marcaj','Matriță sup','Matriță inf','#Bucăți'],byD(L.F).map(x=>`<tr><td>${ro(x.d)}</td><td>${esc(x.schimb)}</td><td>${esc(x.ciocan)}</td><td>${esc(x.mar)}</td><td>${esc(x.ms||'')}${x.hs?' · H'+esc(x.hs):''}</td><td>${esc(x.mi||'')}${x.hi?' · H'+esc(x.hi):''}</td><td class="n">${fmt(x.buc)}</td></tr>`))}</div>
+ <div class="card"><h3>Forjă${s.est?' <span class="pill w">estimat după marcaj</span>':''}</h3>${tb(['Data','Schimb','Ciocan','Marcaj','Matriță sup','Matriță inf','#Bucăți'],byD(L.F).map(x=>`<tr><td>${ro(x.d)}</td><td>${esc(x.schimb)}</td><td>${esc(x.ciocan)}</td><td>${esc(x.mar)}</td><td>${esc(x.ms||'')}${x.hs?' · H'+esc(x.hs):''}</td><td>${esc(x.mi||'')}${x.hi?' · H'+esc(x.hi):''}</td><td class="n">${fmt(x.buc)}</td></tr>`))}</div>
  <div class="card"><h3>Tratament termic</h3>${tb(['Data','Schimb','Operator','Șarjă','#Bucăți'],byD(L.T).map(x=>`<tr><td>${ro(x.d)}</td><td>${esc(x.schimb)}</td><td>${esc(x.op)}</td><td>${esc(x.mar+'-'+x.cat)}</td><td class="n">${fmt(x.buc)}</td></tr>`))}</div>
  <div class="card"><h3>Duritate</h3>${H===null?'<p class="muted">Măsurătorile de duritate nu s-au putut citi.</p>':hb.length?`<p>${hb.length} măsurători · min <b>${Math.round(Math.min(...hb))}</b> · medie <b>${Math.round(hb.reduce((a,b)=>a+b,0)/hb.length)}</b> · max <b>${Math.round(Math.max(...hb))}</b> HB</p><p class="muted">Ultima: ${esc(ro(H.map(r=>r.measurement_date).sort().at(-1)))} · operator ${esc(H.at(-1).operator_name||'')}</p>`:'<p class="muted">Nicio măsurătoare cu acest cod CAT.</p>'}</div>
  <div class="card"><h3>Magnaflux</h3>${tb(['Data','Operator','Lăzi','#Controlate','#Acceptate','#Rebut','Defecte'],byD(L.M).map(x=>`<tr><td>${ro(x.d)}</td><td>${esc(x.op)}</td><td>${esc(x.lazi||'')}</td><td class="n">${fmt(x.ctrl)}</td><td class="n">${fmt(x.acc)}</td><td class="n">${fmt(x.reb)}</td><td>${esc(x.def)}</td></tr>`))}</div>
@@ -154,7 +161,7 @@ async function lotView(rep,c){
  </div>
  <div>
  <div class="card printme"><h3 class="noprint">Etichetă cu QR</h3>
-  <div class="label"><div class="qr">${qrSvg(url)}</div><div><div class="r">${esc(rep)}</div><div class="l">${esc(code)}</div><div class="x">Forjat ${ro(s.first)}${hb.length?' · '+Math.round(Math.min(...hb))+'–'+Math.round(Math.max(...hb))+' HB':''}</div><div class="x">PREMAGRO · scanează pentru istoric</div></div></div>
+  <div class="label"><div class="qr">${qrSvg(url)}</div><div><div class="r">${esc(rep)}</div><div class="l">${esc(code)}</div><div class="x">Din ${ro(s.first)}${hb.length?' · '+Math.round(Math.min(...hb))+'–'+Math.round(Math.max(...hb))+' HB':''}</div><div class="x">PREMAGRO · scanează pentru istoric</div></div></div>
   <p class="muted noprint">Se tipărește doar eticheta (100 mm lățime). Scanată, deschide exact această pagină.</p>
   <button class="pri noprint" type="button" id="print">Tipărește eticheta</button></div>
  </div></div>`;
