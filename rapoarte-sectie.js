@@ -258,7 +258,7 @@ async function rfAttach(){const p=rfPanel();if(!p)return;const fr=$('rfFrame');
  if(rfFrame!==fr||!fr.src){rfFrame=fr;rfApi=null;fr.src='raport-forja.html?embed=1';fr.onload=async()=>{try{const w=fr.contentWindow;for(let i=0;i<50&&!w.RF_EMBED;i++)await new Promise(r=>setTimeout(r,100));if(!w.RF_EMBED)throw Error('Raport Forjă nu s-a încărcat.');await w.RF_EMBED.ready;rfApi=w.RF_EMBED;rfTpl=null;
    const doc=fr.contentDocument;const onEdit=()=>{if(!rfApi||!rfOn())return;const st=rfApi.state();changes.__rfPanel=st;rfShowTeam(st);changed();clearTimeout(rfAttach.r);rfAttach.r=setTimeout(()=>render(),300);};
    doc.addEventListener('change',onEdit,true);doc.addEventListener('input',()=>{clearTimeout(rfAttach.i);rfAttach.i=setTimeout(onEdit,600);},true);
-   const rs=()=>{try{fr.style.height=Math.max(500,doc.documentElement.scrollHeight+20)+'px';}catch(e){}};new ResizeObserver(rs).observe(doc.body);
+   const rs=()=>{try{const b=[...doc.querySelectorAll('.card')].filter(c=>c.offsetParent!==null).reduce((m,c)=>Math.max(m,c.getBoundingClientRect().bottom+doc.documentElement.scrollTop),0);const h=Math.max(400,Math.ceil(b)+24)+'px';if(fr.style.height!==h)fr.style.height=h;}catch(e){}};new ResizeObserver(rs).observe(doc.body);
    await rfSync(true);}catch(e){$('rfStatus').textContent='Raport Forjă nu e disponibil: '+(e.message||e);}};}
  else if(rfApi)rfQueue();}
 function rfQueue(){clearTimeout(rfFillT);rfFillT=setTimeout(()=>rfSync(false).catch(()=>{}),500);}
