@@ -150,8 +150,8 @@ const DD51_U={'DD-51-5TCH':'5 T CHINA','DD-51-3TZR':'3 T ZR','DD-51-2-5T':'2,5 T
 /* matrițele în producție: întâi din „Pregătire SDV” (fișe intrate în producție sau bifate „Lucrează”, fără matrițele trimise la regravat), apoi din scl_v_scule */
 function fiseSdvRows(docs,mat){const out=[];const all=[];docs.forEach(d=>Object.entries(d?.jobs||{}).forEach(([id,f])=>all.push([id,f])));
  const inv=(mat&&mat.st)||{};const fam=u=>u==='MP'?'MP':'C';const nR=r=>String(r||'').toUpperCase().replace(/\s+/g,'').trim();
- const on=f=>{const st=f?.st;if(!st||st.endAt||st.dest?.end)return false;return st.dest?.rol==='productie'||!!st.lucr;};
- const since=f=>String(f.st.dest?.rol==='productie'?f.st.dest.d:(f.st.lucr?.d||f.st.dest?.d||f.meta?.d1||''));
+ const on=f=>{const st=f?.st;if(!st||st.endAt||st.dest?.end)return false;return st.dest?.rol==='productie'||!!st.lucr||(!!st.lucrA&&st.dest?.rol!=='rezerva');};
+ const since=f=>String(f.st.dest?.rol==='productie'?f.st.dest.d:(f.st.lucr?.d||f.st.lucrA||f.st.dest?.d||f.meta?.d1||''));
  all.filter(([,f])=>on(f)).sort((a,b)=>since(b[1]).localeCompare(since(a[1]))).forEach(([id,f])=>{
   const st=f.st,u=st.dest?.u||st.lucr?.u||f.meta?.u||'',v=st.DD121||{},rep=f.meta?.rep||'';
   const add=(r,p,l,h)=>{if(!l)return;const L=String(l).toUpperCase().trim();const k=fam(u)+'|'+nR(r)+'|'+(p==='sup'?'S':'I')+'|'+L;const s=inv[k];
