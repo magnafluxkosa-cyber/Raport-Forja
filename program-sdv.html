@@ -381,29 +381,32 @@ const normSdv=x=>fold(x).replace(/[^A-Z0-9]/g,'');
 const normGen=x=>fold(x).replace(/\s/g,'');
 function findRev(reper,sdv,gen){if(!reper||!sdv)return null;const rs=repsOf(reper),sd=normSdv(sdv),g=normGen(gen);
  const c=REV.rows.filter(e=>e.rev&&normSdv(e.sdv)===sd&&repsOf(e.reper).some(x=>rs.includes(x)));
- return c.find(e=>e.gen&&normGen(e.gen)===g)||c.find(e=>!e.gen)||null;}
+ return c.find(e=>g&&normGen(e.gen)===g)||c.find(e=>!e.gen)||c.slice().sort((a,b)=>String(b.d||b.upd||'').localeCompare(String(a.d||a.upd||'')))[0]||null;}
 /* învață revizia din ce se scrie în program: reper + SDV → Progr. CNC */
+const progNr=r=>[...new Set((String(r.obs||'')+' '+String(r.lucrare||'')).toUpperCase().match(/\bO\d{3,6}\b/g)||[])].join('+');
 function learn(r,prog,quiet){const rv=String(r.progr||'').trim();if(!r.reper||!r.sdv||!rv)return false;const d=prog?.d1||'';
- let e=REV.rows.find(x=>!x.gen&&normSdv(x.sdv)===normSdv(r.sdv)&&normRep(x.reper)===normRep(r.reper))||findRev(r.reper,r.sdv,'');
- const now=new Date().toISOString();
- if(!e){REV.rows.push({id:uid(),reper:r.reper,sdv:r.sdv,gen:'',rev:rv,prog:'',obs:'',ist:[],upd:now,by:quiet?'din programe':user,d});if(!quiet)rDirty();return true;}
+ const g=normGen(r.gen);const same=REV.rows.filter(x=>normSdv(x.sdv)===normSdv(r.sdv)&&normRep(x.reper)===normRep(r.reper));
+ let e=same.find(x=>normGen(x.gen)===g)||(!g?same.sort((a,b)=>String(b.d||b.upd||'').localeCompare(String(a.d||a.upd||'')))[0]:null);
+ const now=new Date().toISOString(),by=quiet?'din programe':user;const pn=progNr(r);
+ const fill=e=>{e.c1=r.c1||e.c1||'';if(pn)e.prog=pn;if(String(r.obs||'').trim())e.obs=r.obs;};
+ if(!e){e={id:uid(),reper:r.reper,sdv:r.sdv,gen:r.gen||'',rev:rv,c1:'',prog:'',obs:'',ist:[],upd:now,by,d};fill(e);REV.rows.push(e);if(!quiet)rDirty();return true;}
  if(e.d&&d&&d<e.d)return false; /* program mai vechi decât ultima revizie învățată: nu o suprascrie */
- if(fold(e.rev).replace(/\s/g,'')===fold(rv).replace(/\s/g,'')){if(d&&(!e.d||d>e.d)){e.d=d;if(!quiet)rDirty();}return false;}
- e.ist=e.ist||[];if(e.rev)e.ist.push({rev:e.rev,prog:e.prog||'',d:e.d||e.upd||now,by:e.by||''});e.rev=rv;e.upd=now;e.by=quiet?'din programe':user;if(d)e.d=d;if(!quiet)rDirty();return true;}
+ if(fold(e.rev).replace(/\s/g,'')===fold(rv).replace(/\s/g,'')){const before=JSON.stringify([e.c1,e.prog,e.obs,e.d]);fill(e);if(d&&(!e.d||d>e.d))e.d=d;if(!quiet&&before!==JSON.stringify([e.c1,e.prog,e.obs,e.d]))rDirty();return false;}
+ e.ist=e.ist||[];if(e.rev)e.ist.push({rev:e.rev,prog:e.prog||'',d:e.d||e.upd||now,by:e.by||''});e.rev=rv;e.upd=now;e.by=by;if(d)e.d=d;fill(e);if(!quiet)rDirty();return true;}
 async function seedRev(){/* prima dată: construiește tabelul din toate programele salvate, de la cel mai vechi la cel mai nou */
  const docs=(await Promise.all(idx.items.map(i=>i.id===P?.id?Promise.resolve(P):doc('program-sdv:'+i.id).catch(()=>null)))).filter(Boolean).sort((a,b)=>String(a.d1).localeCompare(String(b.d1)));
- let n=0;docs.forEach(p=>(p.utilaje||[]).forEach(u=>{if(u.tip!=='cnc')return;u.rows.forEach(r=>{if(learn(r,p,true))n++;});}));if(n&&canWrite)await saveRev();return n;}
+ let n=0;docs.forEach(p=>(p.utilaje||[]).forEach(u=>{if(u.tip!=='cnc')return;u.rows.forEach(r=>{if(learn(r,p,true))n++;});}));REV.v=2;if(canWrite)await saveRev();return n;}
 function rDirty(){if(!canWrite)return;$('rSt').textContent='Nesalvat…';$('rSt').className='save dirty';clearTimeout(rTimer);rTimer=setTimeout(saveRev,1000);}
 async function saveRev(){try{REV.updated_at=new Date().toISOString();REV.rows=REV.rows.filter(e=>e.reper||e.sdv||e.rev);await put('program-sdv:revizii',REV);$('rSt').textContent='Salvat '+new Date().toLocaleTimeString('ro-RO',{hour:'2-digit',minute:'2-digit'});$('rSt').className='save';}
  catch(e){$('rSt').textContent='Nu s-a salvat: '+(e.message||e);$('rSt').className='save bad';}}
 const istHtml=e=>(e.ist||[]).slice().reverse().map(x=>`<b>${esc(x.rev)}</b>${x.prog?' ('+esc(x.prog)+')':''} până la ${roD(String(x.d).slice(0,10))}`).join('<br>');
 function renderRev(){const ro=canWrite?'':' readonly';const q=fold($('rQ').value.trim()).split(/\s+/).filter(Boolean);
- const list=REV.rows.map((e,i)=>[e,i]).filter(([e])=>!q.length||q.every(t=>fold([e.reper,e.sdv,e.gen,e.rev,e.prog,e.obs].join(' ')).includes(t)));
- const W=[5,20,26,8,13,15,30,16,30];const tot=W.reduce((a,b)=>a+b,0);
- let h='<colgroup>'+W.map(w=>`<col style="width:${(w/tot*100).toFixed(2)}%">`).join('')+'<col class="dx"></colgroup><tbody><tr class="ut"><td colspan="9" class="bd b l16" style="text-align:left;padding-left:10px">Tabel cu reviziile actuale</td><td class="dx"></td></tr><tr class="hd"><td>Nr.</td><td>REPER</td><td>SDV</td><td>Gen.</td><td>Revizia actuală</td><td>Nr. program CNC</td><td>Observatii</td><td>Actualizat</td><td>Revizii anterioare</td><td class="dx"></td></tr>';
+ const list=REV.rows.map((e,i)=>[e,i]).filter(([e])=>!q.length||q.every(t=>fold([e.reper,e.sdv,e.gen,e.rev,e.c1,e.prog,e.obs].join(' ')).includes(t)));
+ const W=[5,18,24,8,12,10,14,30,14,26];const tot=W.reduce((a,b)=>a+b,0);
+ let h='<colgroup>'+W.map(w=>`<col style="width:${(w/tot*100).toFixed(2)}%">`).join('')+'<col class="dx"></colgroup><tbody><tr class="ut"><td colspan="10" class="bd b l16" style="text-align:left;padding-left:10px">Tabel cu reviziile actuale</td><td class="dx"></td></tr><tr class="hd"><td>Nr.</td><td>REPER</td><td>SDV</td><td>Gen.</td><td>Revizia actuală</td><td>Prg. CNC Integr.</td><td>Nr. program CNC</td><td>Observatii</td><td>Actualizat</td><td>Revizii anterioare</td><td class="dx"></td></tr>';
  const ghost=q.length?0:3;
  list.concat(Array.from({length:ghost},()=>[null,-1])).forEach(([e,i],k)=>{const g=!e;e=e||{};const idx=g?REV.rows.length+k-list.length:i;
-  h+=`<tr class="dr${g?' ghost':''}" data-ri="${idx}"><td class="nr">${k+1}</td><td><input data-rf="reper" value="${esc(e.reper)}" list="repList"${ro}></td><td><input data-rf="sdv" value="${esc(e.sdv)}" list="sdvList"${ro}></td><td><input data-rf="gen" value="${esc(e.gen)}"${ro}></td><td class="b red"><input data-rf="rev" value="${esc(e.rev)}"${ro}></td><td><input data-rf="prog" value="${esc(e.prog)}"${ro}></td><td><textarea data-rf="obs" rows="1"${ro}>${esc(e.obs)}</textarea></td><td style="font-size:11px">${e.upd?roD(e.upd.slice(0,10))+(e.by?'<br>'+esc(String(e.by).split('@')[0]):''):''}</td><td class="ist">${istHtml(e)}</td><td class="dx">${canWrite&&!g?`<button type="button" class="x" data-rdel="${idx}" title="Șterge rândul" aria-label="Șterge revizia ${esc(e.reper)} ${esc(e.sdv)}">✕</button>`:''}</td></tr>`;});
+  h+=`<tr class="dr${g?' ghost':''}" data-ri="${idx}"><td class="nr">${k+1}</td><td><input data-rf="reper" value="${esc(e.reper)}" list="repList"${ro}></td><td><input data-rf="sdv" value="${esc(e.sdv)}" list="sdvList"${ro}></td><td><input data-rf="gen" value="${esc(e.gen)}"${ro}></td><td class="b red"><input data-rf="rev" value="${esc(e.rev)}"${ro}></td><td><input data-rf="c1" value="${esc(e.c1)}"${ro}></td><td><input data-rf="prog" value="${esc(e.prog)}"${ro}></td><td><textarea data-rf="obs" rows="1"${ro}>${esc(e.obs)}</textarea></td><td style="font-size:11px">${e.upd?roD(e.upd.slice(0,10))+(e.by?'<br>'+esc(String(e.by).split('@')[0]):''):''}</td><td class="ist">${istHtml(e)}</td><td class="dx">${canWrite&&!g?`<button type="button" class="x" data-rdel="${idx}" title="Șterge rândul" aria-label="Șterge revizia ${esc(e.reper)} ${esc(e.sdv)}">✕</button>`:''}</td></tr>`;});
  $('rTab').innerHTML=h+'</tbody>';$('rTab').querySelectorAll('textarea').forEach(fit);
  const sd=[...new Set([...REV.rows.map(e=>e.sdv),...(HIST||[]).map(x=>x.sdv)].filter(Boolean))].sort();$('sdvList').innerHTML=sd.map(x=>`<option value="${esc(x)}">`).join('');}
 let rOld=null;
@@ -495,7 +498,7 @@ async function init(){
  sb=ERPAuth.getSupabaseClient();const pm=acc.permissions||{};canWrite=auth.role==='admin'||!!(pm.can_add||pm.can_edit);user=auth.user?.email||'';
  $('roNote').hidden=canWrite;['bNew','bImp','bDel'].forEach(id=>$(id).disabled=!canWrite);
  $('loading').hidden=true;$('app').hidden=false;
- const [ix,rv]=await Promise.all([doc('program-sdv:index'),doc('program-sdv:revizii')]);REV=rv&&Array.isArray(rv.rows)?rv:{rows:[]};idx=ix&&Array.isArray(ix.items)?ix:{items:[]};if(!REV.rows.length&&idx.items.length)await seedRev().catch(()=>0);
+ const [ix,rv]=await Promise.all([doc('program-sdv:index'),doc('program-sdv:revizii')]);REV=rv&&Array.isArray(rv.rows)?rv:{rows:[]};idx=ix&&Array.isArray(ix.items)?ix:{items:[]};if(idx.items.length&&(!REV.rows.length||REV.v!==2)){REV.rows=REV.rows.filter(e=>e.by&&e.by!=='din programe');REV.v=2;await seedRev().catch(()=>0);}
  fillSel();await open(idx.items[0]?.id||'');loadHist().then(h=>{const all=new Set(h.flatMap(x=>repsOf(x.reper)));$('repList').innerHTML=[...all].filter(Boolean).sort().map(r=>`<option value="${esc(r)}">`).join('');}).catch(()=>{});
 }
 init().catch(e=>{$('loading').hidden=false;$('loading').textContent=e.message||String(e);});
