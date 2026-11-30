@@ -4727,6 +4727,8 @@ async function applyDomPermissions(pageKey, root, options) {
   var MAX_FAVORITE_PAGES = 20;
   var EXCLUDED_FAV_BAR_PAGES = {
     'index': true,
+    'pregatire-sdv': true,
+    'program-sdv': true,
     'login': true,
     'access-gate': true,
     'mfa-setup': true,
