@@ -60,6 +60,7 @@ dialog form{padding:16px;display:grid;gap:10px}
   <button type="button" data-tab="inv" class="on">+ Inventar</button>
   <button type="button" data-tab="list">Scule</button>
   <button type="button" data-tab="comb">Combinații</button>
+  <button type="button" data-tab="ist">Istoric matrițe</button>
  </nav>
 
  <section id="t-inv" class="card">
@@ -97,6 +98,12 @@ dialog form{padding:16px;display:grid;gap:10px}
   <label>Ciocan<select id="cU"></select></label></div>
   <div id="cOut"><p class="muted">Alege reperul.</p></div>
  </section>
+ <section id="t-ist" class="card" hidden>
+  <h2>Istoricul matrițelor, din toate Forjatele (2021 – azi)</h2>
+  <div class="filters"><label>Reper<input id="iRep" list="repList" placeholder="ex. 418-2091" autocomplete="off"></label>
+  <label>Utilaj<select id="iG"><option value="C">ciocane (2,5 T / 3 T / 5 T / 1,25 T)</option><option value="MP">Maxipresa</option></select></label></div>
+  <div id="iOut"><p class="muted">Alege reperul. Fiecare matriță (sup/inf + literă) apare cu toate înălțimile ei, piesele făcute la fiecare înălțime și regravările.</p></div>
+ </section>
  <section id="t-det" class="card" hidden></section>
 </div>
 
@@ -121,9 +128,10 @@ const TIP={cod:'Schimbă codul',inventar:'Inventar',predare_forja:'Predat în fo
 
 function say(t,bad){const m=$('msg');m.textContent=t;m.className=bad?'err':'ok';clearTimeout(say.t);say.t=setTimeout(()=>{m.className='';},bad?9000:4500);}
 async function doc(k){const {data}=await sb.from('rf_documents').select('content').eq('doc_key',k).maybeSingle();return data?.content||{};}
-async function forjate(){if(forj)return forj;const y=new Date().getFullYear();const [a,b]=await Promise.all([doc('forjate:'+y),doc('forjate:'+(y-1))]);
+async function forjate(){if(forj)return forj;const idx=await doc('forjate:index');const ys=[...new Set([...(idx.years||[]),String(new Date().getFullYear())])].map(String).filter(y=>/^\d{4}$/.test(y));const docs=await Promise.all(ys.map(y=>doc('forjate:'+y)));
  const iso=s=>{const m=String(s||'').match(/^(\d{2})\.(\d{2})\.(\d{4})$/);return m?m[3]+'-'+m[2]+'-'+m[1]:'';};
- forj=[...(a.rows||[]),...(b.rows||[])].filter(r=>r&&r.reper).map(r=>({rep:normRep(r.reper),u:normU(r.ciocan),d:iso(r.data),sup:String(r.matrita_sup||'').toUpperCase().trim(),inf:String(r.matrita_inf||'').toUpperCase().trim(),buc:+r.buc_realizate||0}));return forj;}
+ const hh=x=>{const v=num(x);return v&&v>0?v:null;};
+ forj=docs.flatMap(x=>x.rows||[]).filter(r=>r&&r.reper).map(r=>({rep:normRep(r.reper),u:normU(r.ciocan),d:iso(r.data),sch:r.schimb,sup:String(r.matrita_sup||'').toUpperCase().trim(),inf:String(r.matrita_inf||'').toUpperCase().trim(),hs:hh(r.inaltime_sup),hi:hh(r.inaltime_inf),buc:+r.buc_realizate||0})).filter(r=>r.d);return forj;}
 
 /* ---------- piese din Forjate ---------- */
 // rândurile din Forjate pentru o sculă pe un ciocan (aceeași literă de matriță)
@@ -210,10 +218,40 @@ async function renderComb(){
  else h+=`<p class="muted">Suma înălțimilor (sup + inf) comparată cu minimul pentru ${esc(u)}: <b>${min?min+' mm':'nesetat'}</b>. Verde = se poate monta. Doar matrițele din inventar care nu sunt la regravat, la reparat sau casate.</p>
   <div class="scroll"><table><thead><tr><th>Sup ↓ / Inf →</th>${I.map(b=>`<th>${esc(b.litera)} · H ${b.inaltime??'?'}<div class="muted">${esc(b.stare)}${b.locatie?' · '+esc(b.locatie):''}</div></th>`).join('')}</tr></thead>
   <tbody>${S.map(a=>`<tr><th>${esc(a.litera)} · H ${a.inaltime??'?'}<div class="muted">${esc(a.stare)}${a.locatie?' · '+esc(a.locatie):''}</div></th>${I.map(b=>cell(a,b)).join('')}</tr>`).join('')}</tbody></table></div>`;
- const hist=[...used.entries()].sort((x,y)=>y[1].last.localeCompare(x[1].last)).slice(0,15);
+ const hist=[...used.entries()].sort((x,y)=>y[1].last.localeCompare(x[1].last));
  h+=`<h3 style="margin-top:16px">Combinații folosite în Forjate la ${esc(rep)}</h3>`+(hist.length?`<div class="scroll"><table><thead><tr><th>Sup + Inf</th><th>Ciocan</th><th class="n">Zile</th><th class="n">Piese</th><th>Ultima dată</th></tr></thead><tbody>${hist.map(([k,x])=>`<tr><td><b>${esc(k)}</b></td><td>${esc([...x.u].join(', '))}</td><td class="n">${x.zile}</td><td class="n">${fmt(x.buc)}</td><td>${roI(x.last)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">Nicio înregistrare în Forjate.</p>');
  out.innerHTML=h;}
 ['cRep','cU'].forEach(id=>$(id).addEventListener('input',()=>renderComb().catch(e=>say(e.message,true))));
+
+/* ---------- istoric matrițe din Forjate ---------- */
+const grp=u=>u==='MP'?'MP':'C';
+const roI=d=>d?d.split('-').reverse().join('.'):'';
+function dieRows(F,rep,poz,lit,g){return F.filter(r=>r.rep===rep&&grp(r.u)===g&&(poz==='sup'?r.sup:r.inf)===lit).map(r=>({d:r.d,u:r.u,sch:r.sch,h:poz==='sup'?r.hs:r.hi,buc:r.buc})).sort((a,b)=>a.d.localeCompare(b.d));}
+function segments(rows){const out=[];for(const r of rows){const last=out[out.length-1];if(last&&last.h===r.h){last.to=r.d;last.zile++;last.buc+=r.buc;last.u.add(r.u);last.rows.push(r);}else out.push({h:r.h,from:r.d,to:r.d,zile:1,buc:r.buc,u:new Set([r.u]),rows:[r]});}return out;}
+function summary(rows){const seg=segments(rows);let regr=0,mm=0;let prev=null;for(const x of seg){if(x.h==null)continue;if(prev!=null&&x.h<prev){regr++;mm+=prev-x.h;}prev=x.h;}
+ const hs=seg.map(x=>x.h).filter(v=>v!=null);return {seg,regr,mm:Math.round(mm*10)/10,buc:rows.reduce((t,r)=>t+r.buc,0),zile:rows.length,first:rows[0]?.d||'',last:rows.at(-1)?.d||'',h0:hs[0]??null,h1:hs.at(-1)??null};}
+function timeline(rows){const S=summary(rows);if(!rows.length)return '<p class="muted">Nicio zi în Forjate pentru această matriță.</p>';
+ let h=`<div class="facts"><div>Piese total<b>${fmt(S.buc)}</b></div><div>Zile lucrate<b>${S.zile}</b></div><div>Regravări (scăderi de H)<b>${S.regr}</b></div><div>Luat prin regravare<b>${S.mm?fmt(S.mm)+' mm':'—'}</b></div><div>H prima → ultima<b>${S.h0??'?'} → ${S.h1??'?'}</b></div><div>Folosită<b style="font-size:14px">${roI(S.first)} – ${roI(S.last)}</b></div></div>
+ <div class="scroll"><table><thead><tr><th>Înălțime</th><th>De la</th><th>Până la</th><th class="n">Zile</th><th class="n">Piese la această H</th><th>Ciocan</th></tr></thead><tbody>`;
+ let prev=null;
+ for(const x of S.seg){
+  if(prev&&x.h!=null&&prev.h!=null&&x.h!==prev.h){const dmm=Math.round((x.h-prev.h)*10)/10;
+   h+=dmm<0?`<tr><td colspan="6" style="background:#fff6dd"><b>Regravată</b> între ${roI(prev.to)} și ${roI(x.from)}: <b>${fmt(-dmm)} mm</b> luați (H ${prev.h} → ${x.h})</td></tr>`
+     :`<tr><td colspan="6" style="background:#fbe2df">Înălțimea crește (H ${prev.h} → ${x.h}, +${fmt(dmm)} mm): altă bucată cu aceeași literă, încărcare cu sudură sau înălțime scrisă greșit în Forjate.</td></tr>`;}
+  h+=`<tr><td><b>${x.h!=null?x.h+' mm':'<span class="muted">necompletată</span>'}</b></td><td>${roI(x.from)}</td><td>${roI(x.to)}</td><td class="n">${x.zile}</td><td class="n"><b>${fmt(x.buc)}</b></td><td>${esc([...x.u].join(', '))}</td></tr>
+  <tr><td colspan="6" style="padding:0 8px 6px"><details><summary class="muted">zilele (${x.zile})</summary><div class="muted">${x.rows.map(r=>`${roI(r.d)} · sch ${esc(r.sch||'')} · ${esc(r.u)} · ${fmt(r.buc)} buc`).join('<br>')}</div></details></td></tr>`;
+  prev=x;}
+ return h+'</tbody></table></div><p class="muted">Calculat din Forjate: o „treaptă” e o perioadă în care matrița a lucrat la aceeași înălțime; o scădere de înălțime între trepte e o regravare.</p>';}
+async function renderIst(){
+ const rep=normRep($('iRep').value),g=$('iG').value,out=$('iOut');if(!rep){return;}
+ out.innerHTML='<p class="muted">Se încarcă Forjatele din toți anii…</p>';const F=await forjate();
+ const keys=new Map();for(const r of F){if(r.rep!==rep||grp(r.u)!==g)continue;for(const poz of ['sup','inf']){const l=poz==='sup'?r.sup:r.inf;if(!l||!/^[A-Z]{1,3}$/.test(l))continue;keys.set(poz+'|'+l,1);}}
+ const dies=[...keys.keys()].map(k=>{const [poz,l]=k.split('|');const rows=dieRows(F,rep,poz,l,g);return {poz,l,rows,S:summary(rows)};}).sort((a,b)=>a.poz.localeCompare(b.poz)*-1||b.S.last.localeCompare(a.S.last));
+ if(!dies.length){out.innerHTML='<p class="muted">Nicio matriță în Forjate pentru acest reper pe '+(g==='MP'?'Maxipresa':'ciocane')+'.</p>';return;}
+ out.innerHTML=`<div class="scroll"><table><thead><tr><th>Matriță</th><th class="n">Piese total</th><th class="n">Zile</th><th class="n">Regravări</th><th class="n">mm luați</th><th>H prima → ultima</th><th>Ultima folosire</th></tr></thead><tbody>${dies.map((x,i)=>`<tr class="click" data-i="${i}"><td><b>${x.poz==='sup'?'Sup':'Inf'} ${esc(x.l)}</b></td><td class="n">${fmt(x.S.buc)}</td><td class="n">${x.S.zile}</td><td class="n">${x.S.regr}</td><td class="n">${x.S.mm?fmt(x.S.mm):''}</td><td>${x.S.h0??'?'} → ${x.S.h1??'?'}</td><td>${roI(x.S.last)}</td></tr>`).join('')}</tbody></table></div><div id="iDet" style="margin-top:14px"></div>`;
+ out.querySelectorAll('tr.click').forEach(tr=>tr.onclick=()=>{const x=dies[+tr.dataset.i];$('iDet').innerHTML=`<h3>${esc(rep)} · ${x.poz==='sup'?'superioară':'inferioară'} ${esc(x.l)} · ${g==='MP'?'Maxipresa':'ciocane'}</h3>`+timeline(x.rows);$('iDet').scrollIntoView({behavior:'smooth',block:'start'});});}
+['iRep','iG'].forEach(id=>$(id).addEventListener('change',()=>renderIst().catch(e=>say(e.message,true))));
+$('iRep').addEventListener('input',()=>{if(/^[0-9A-Z]{2,3}-[0-9A-Z]{4}/.test(normRep($('iRep').value)))renderIst().catch(e=>say(e.message,true));});
 
 /* ---------- fișa sculei ---------- */
 async function openDet(id){
@@ -225,10 +263,12 @@ async function openDet(id){
  <div class="facts"><div>Stare<b>${esc(s.stare)}</b></div><div>Înălțime<b>${s.inaltime??'—'} mm</b></div><div>Piese total<b>${fmt((+s.piese_total||0)+(L?.piese||0))}</b></div><div>De la regravare<b>${fmt((+s.piese_de_la_regravare||0)+(L?.piese||0))}${s.limita_piese?' / '+fmt(s.limita_piese):''}</b></div><div>Regravări<b>${s.nr_regravari}</b></div></div>
  ${L?`<div class="card" style="background:#eef5fb;border-color:#bcd6ea;margin:0 0 10px"><b>Pe ${esc(normU(s.locatie))} acum:</b> ${L.start?`${fmt(L.piese)} piese în ${L.zile} zile, din ${esc(L.start.split('-').reverse().join('.'))} (${L.sursa==='predare'?'de la predarea înregistrată':'după Forjate'}). Se actualizează din Forjate în fiecare zi.`:'nu am găsit în Forjate zile cu această matriță pe acest ciocan.'}${!hasMont&&L.start&&canWrite?`<div class="acts"><button class="pri" type="button" id="regMont">Înregistrează montarea din ${esc(L.start.split('-').reverse().join('.'))}</button></div>`:''}</div>`:''}
  <div class="acts">${canWrite?`<button class="pri" data-a="predare_forja">Predă în forjă</button><button data-a="demontare">Demontare</button><button data-a="rezerva">Rezervă</button><button class="warn" data-a="trimis_regravare">Trimite la regravat</button><button data-a="primit_regravare">Primit din regravare</button><button data-a="necesita_mentenanta">Necesită mentenanță</button><button data-a="casare">Casare</button><button data-a="corectie">Corecție</button><button data-a="cod">Schimbă codul</button>`:'<span class="muted">Doar citire.</span>'}</div>
- <h3>Istoric</h3><ul class="hist">${(ev||[]).map(e=>`<li><time>${esc(roD(e.data))} · ${esc(e.operator||'')}</time><b>${esc(TIP[e.tip]||e.tip)}</b>${e.utilaj?' · '+esc(e.utilaj):''}${e.piese!=null?' · '+fmt(e.piese)+' piese':''}${e.inaltime_inainte!=null||e.inaltime_dupa!=null?' · H '+(e.inaltime_inainte??'')+(e.inaltime_inainte!=null&&e.inaltime_dupa!=null?' → ':'')+(e.inaltime_dupa??'')+' mm':''}${e.obs?'<div class="muted">'+esc(e.obs)+'</div>':''}</li>`).join('')||'<li>Niciun eveniment.</li>'}</ul>`;
+ <h3>Istoric din Forjate (înălțimi, piese, regravări)</h3><div id="dForj"><p class="muted">Se încarcă…</p></div>
+ <h3 style="margin-top:14px">Istoric în sculărie</h3><ul class="hist">${(ev||[]).map(e=>`<li><time>${esc(roD(e.data))} · ${esc(e.operator||'')}</time><b>${esc(TIP[e.tip]||e.tip)}</b>${e.utilaj?' · '+esc(e.utilaj):''}${e.piese!=null?' · '+fmt(e.piese)+' piese':''}${e.inaltime_inainte!=null||e.inaltime_dupa!=null?' · H '+(e.inaltime_inainte??'')+(e.inaltime_inainte!=null&&e.inaltime_dupa!=null?' → ':'')+(e.inaltime_dupa??'')+' mm':''}${e.obs?'<div class="muted">'+esc(e.obs)+'</div>':''}</li>`).join('')||'<li>Niciun eveniment.</li>'}</ul>`;
  $('back').onclick=()=>show('list');
  const rb=$('regMont');if(rb)rb.onclick=async()=>{rb.disabled=true;const m=await sb.from('scl_evenimente').insert({scula_id:s.id,tip:'predare_forja',data:L.start+'T06:00:00+02:00',utilaj:normU(s.locatie),reper:s.reper,obs:'Montare preluată din Forjate (prima zi din seria curentă)'});if(m.error){rb.disabled=false;return say('Nu s-a salvat: '+m.error.message,true);}say('Montarea a fost înregistrată din '+L.start.split('-').reverse().join('.'));await loadScule();openDet(s.id);};
  det.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>action(s,b.dataset.a,ev||[]));
+ if(s.categorie==='matrita'&&s.litera){forjate().then(F=>{const g=normU(s.locatie)==='MP'?'MP':'C';const el=$('dForj');if(el)el.innerHTML=timeline(dieRows(F,s.reper,s.pozitie,String(s.litera),g));});}else{const el=$('dForj');if(el)el.innerHTML='<p class="muted">—</p>';}
 }
 async function action(s,tip,ev){
  const d=$('dform');const f=[];
@@ -260,7 +300,7 @@ async function action(s,tip,ev){
    say('Salvat: '+(tip==='cod'?'cod nou '+upd.cod_unic:(TIP[tip]||tip)+' · '+s.cod_unic));await loadScule();openDet(s.id);}catch(err){say('Nu s-a salvat: '+(err.message||err),true);}};
 }
 
-function show(t){$('t-inv').hidden=t!=='inv';$('t-list').hidden=t!=='list';$('t-det').hidden=t!=='det';$('t-comb').hidden=t!=='comb';if(t==='comb')renderComb();document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===t||(t==='det'&&b.dataset.tab==='list')));}
+function show(t){$('t-inv').hidden=t!=='inv';$('t-list').hidden=t!=='list';$('t-det').hidden=t!=='det';$('t-comb').hidden=t!=='comb';$('t-ist').hidden=t!=='ist';if(t==='comb')renderComb();if(t==='ist')renderIst();document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===t||(t==='det'&&b.dataset.tab==='list')));}
 document.querySelector('.tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b)show(b.dataset.tab);});
 
 async function init(){
