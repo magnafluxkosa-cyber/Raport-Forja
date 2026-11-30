@@ -118,6 +118,19 @@ async function forjate(){if(forj)return forj;const y=new Date().getFullYear();co
  const iso=s=>{const m=String(s||'').match(/^(\d{2})\.(\d{2})\.(\d{4})$/);return m?m[3]+'-'+m[2]+'-'+m[1]:'';};
  forj=[...(a.rows||[]),...(b.rows||[])].filter(r=>r&&r.reper).map(r=>({rep:normRep(r.reper),u:normU(r.ciocan),d:iso(r.data),sup:String(r.matrita_sup||'').toUpperCase().trim(),inf:String(r.matrita_inf||'').toUpperCase().trim(),buc:+r.buc_realizate||0}));return forj;}
 
+/* ---------- piese din Forjate ---------- */
+// rândurile din Forjate pentru o sculă pe un ciocan (aceeași literă de matriță)
+const lit=(s,r)=>(s.pozitie==='inf'?r.inf:r.sup);
+function runStart(F,s,u){// cea mai veche zi din seria curentă în care matrița a lucrat neîntrerupt pe ciocan
+ const rows=F.filter(r=>r.rep===s.reper&&r.u===u).sort((a,b)=>b.d.localeCompare(a.d));let start='';
+ for(const r of rows){if(lit(s,r)!==String(s.litera||''))break;start=r.d;}return start;}
+async function live(s,ev){// {start, sursa, piese, zile} pentru o sculă montată
+ const u=normU(s.locatie);if(s.stare!=='montată'||!UTILAJE.includes(u)||!s.litera)return null;
+ const F=await forjate();const e=(ev||[]).find(x=>['predare_forja','montare'].includes(x.tip));
+ const start=e?String(e.data).slice(0,10):runStart(F,s,u);if(!start)return {start:'',sursa:'',piese:0,zile:0};
+ const rows=F.filter(r=>r.rep===s.reper&&r.u===u&&r.d>=start&&lit(s,r)===String(s.litera||''));
+ return {start,sursa:e?'predare':'forjate',piese:rows.reduce((t,r)=>t+r.buc,0),zile:rows.length};}
+
 /* ---------- inventar ---------- */
 function seg(id,cb){$(id).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;[...$(id).children].forEach(x=>x.classList.toggle('on',x===b));cb(b.dataset.v);});}
 seg('cat',v=>{cat=v;$('lPoz').hidden=v!=='matrita';$('lLit').hidden=v!=='matrita';$('lNr').hidden=v!=='port_piesa';preview();});
@@ -154,15 +167,20 @@ $('save').onclick=async()=>{
   const s={cod_unic:code,articol_id:aid,reper:rep,litera:cat==='matrita'?String($('fLit').value).toUpperCase():null,pozitie:cat==='matrita'?poz:null,nr_serie:cat==='port_piesa'?String($('fNr').value).toUpperCase():null,inaltime:h,stare:$('fSt').value,locatie:$('fLoc').value.trim()||null,obs:$('fObs').value.trim()||null};
   const r=await sb.from('scl_scule').insert(s).select('id').single();if(r.error)throw r.error;
   const e=await sb.from('scl_evenimente').insert({scula_id:r.data.id,tip:'inventar',reper:rep,utilaj:UTILAJE.includes(normU(s.locatie))?normU(s.locatie):null,inaltime_dupa:h,obs:s.obs});if(e.error)throw e.error;
-  say('Salvat: '+code);$('fLit').value='';$('fNr').value='';$('fH').value='';$('fObs').value='';await loadScule();preview();
+  let extra='';if(s.stare==='montată'&&s.litera&&UTILAJE.includes(normU(s.locatie))){const st=runStart(await forjate(),{...s},normU(s.locatie));
+   if(st){const m=await sb.from('scl_evenimente').insert({scula_id:r.data.id,tip:'predare_forja',data:st+'T06:00:00+02:00',utilaj:normU(s.locatie),reper:rep,obs:'Montare preluată din Forjate (prima zi din seria curentă)'});if(m.error)throw m.error;extra=' · montată din '+st.split('-').reverse().join('.')+' după Forjate';}}
+  say('Salvat: '+code+extra);$('fLit').value='';$('fNr').value='';$('fH').value='';$('fObs').value='';await loadScule();preview();
  }catch(err){say('Nu s-a salvat: '+(err.message||err),true);}finally{$('save').disabled=false;}
 };
 
 /* ---------- listă ---------- */
-async function loadScule(){const {data,error}=await sb.from('scl_v_scule').select('*').order('reper').order('cod_unic');if(error)throw error;scule=data||[];renderList();}
+async function loadScule(){const {data,error}=await sb.from('scl_v_scule').select('*').order('reper').order('cod_unic');if(error)throw error;scule=data||[];
+ const mont=scule.filter(s=>s.stare==='montată');if(mont.length){const {data:ev}=await sb.from('scl_evenimente').select('scula_id,tip,data').in('scula_id',mont.map(s=>s.id)).in('tip',['predare_forja','montare']).order('data',{ascending:false});
+  for(const s of mont){s.live=await live(s,(ev||[]).filter(e=>e.scula_id===s.id));}}
+ renderList();}
 function renderList(){const q=$('q').value.trim().toUpperCase(),fc=$('fc').value,fs=$('fs').value;
  const list=scule.filter(s=>(!fc||s.categorie===fc)&&(!fs||s.stare===fs)&&(!q||[s.cod_unic,s.reper,s.litera,s.locatie].join(' ').toUpperCase().includes(q)));
- $('rows').innerHTML=list.length?list.map(s=>{const lim=s.limita_piese,p=s.piese_de_la_regravare;const w=lim&&p>=lim*0.85;
+ $('rows').innerHTML=list.length?list.map(s=>{const lim=s.limita_piese,p=(+s.piese_de_la_regravare||0)+(s.live?.piese||0);const w=lim&&p>=lim*0.85;
   return `<tr class="click" data-id="${s.id}"><td><b>${esc(s.cod_unic)}</b></td><td>${esc(s.reper)}</td><td class="hide-s">${esc(s.pozitie||s.nr_serie||'')}</td><td class="n">${s.inaltime??''}</td><td><span class="pill p-${esc(String(s.stare).split(' ')[0])}">${esc(s.stare)}</span></td><td class="hide-s">${esc(s.locatie||'')}</td><td class="n"${w?' style="color:var(--bad);font-weight:700"':''}>${fmt(p)}${lim?' / '+fmt(lim):''}</td></tr>`}).join(''):`<tr><td colspan="7" class="empty">${scule.length?'Nimic nu corespunde filtrului.':'Inventarul e gol. Începe din „+ Inventar”.'}</td></tr>`;
  $('cnt').textContent=list.length+' din '+scule.length+' scule';}
 ['q','fc','fs'].forEach(id=>$(id).addEventListener('input',renderList));
@@ -172,20 +190,22 @@ $('rows').addEventListener('click',e=>{const tr=e.target.closest('tr.click');if(
 async function openDet(id){
  const s=scule.find(x=>x.id===id);if(!s)return;show('det');
  const {data:ev}=await sb.from('scl_evenimente').select('*').eq('scula_id',id).order('data',{ascending:false});
- const det=$('t-det');
+ const det=$('t-det');const L=await live(s,ev);const hasMont=(ev||[]).some(e=>['predare_forja','montare'].includes(e.tip));
  det.innerHTML=`<button type="button" id="back">← Înapoi la listă</button>
  <h2 style="margin-top:10px"><span class="code">${esc(s.cod_unic)}</span></h2><p class="muted">${esc(s.articol)}${s.locatie?' · '+esc(s.locatie):''}</p>
- <div class="facts"><div>Stare<b>${esc(s.stare)}</b></div><div>Înălțime<b>${s.inaltime??'—'} mm</b></div><div>Piese total<b>${fmt(s.piese_total)}</b></div><div>De la regravare<b>${fmt(s.piese_de_la_regravare)}${s.limita_piese?' / '+fmt(s.limita_piese):''}</b></div><div>Regravări<b>${s.nr_regravari}</b></div></div>
+ <div class="facts"><div>Stare<b>${esc(s.stare)}</b></div><div>Înălțime<b>${s.inaltime??'—'} mm</b></div><div>Piese total<b>${fmt((+s.piese_total||0)+(L?.piese||0))}</b></div><div>De la regravare<b>${fmt((+s.piese_de_la_regravare||0)+(L?.piese||0))}${s.limita_piese?' / '+fmt(s.limita_piese):''}</b></div><div>Regravări<b>${s.nr_regravari}</b></div></div>
+ ${L?`<div class="card" style="background:#eef5fb;border-color:#bcd6ea;margin:0 0 10px"><b>Pe ${esc(normU(s.locatie))} acum:</b> ${L.start?`${fmt(L.piese)} piese în ${L.zile} zile, din ${esc(L.start.split('-').reverse().join('.'))} (${L.sursa==='predare'?'de la predarea înregistrată':'după Forjate'}). Se actualizează din Forjate în fiecare zi.`:'nu am găsit în Forjate zile cu această matriță pe acest ciocan.'}${!hasMont&&L.start&&canWrite?`<div class="acts"><button class="pri" type="button" id="regMont">Înregistrează montarea din ${esc(L.start.split('-').reverse().join('.'))}</button></div>`:''}</div>`:''}
  <div class="acts">${canWrite?`<button class="pri" data-a="predare_forja">Predă în forjă</button><button data-a="demontare">Demontare</button><button data-a="rezerva">Rezervă</button><button class="warn" data-a="trimis_regravare">Trimite la regravat</button><button data-a="primit_regravare">Primit din regravare</button><button data-a="necesita_mentenanta">Necesită mentenanță</button><button data-a="casare">Casare</button><button data-a="corectie">Corecție</button>`:'<span class="muted">Doar citire.</span>'}</div>
  <h3>Istoric</h3><ul class="hist">${(ev||[]).map(e=>`<li><time>${esc(roD(e.data))} · ${esc(e.operator||'')}</time><b>${esc(TIP[e.tip]||e.tip)}</b>${e.utilaj?' · '+esc(e.utilaj):''}${e.piese!=null?' · '+fmt(e.piese)+' piese':''}${e.inaltime_inainte!=null||e.inaltime_dupa!=null?' · H '+(e.inaltime_inainte??'')+(e.inaltime_inainte!=null&&e.inaltime_dupa!=null?' → ':'')+(e.inaltime_dupa??'')+' mm':''}${e.obs?'<div class="muted">'+esc(e.obs)+'</div>':''}</li>`).join('')||'<li>Niciun eveniment.</li>'}</ul>`;
  $('back').onclick=()=>show('list');
+ const rb=$('regMont');if(rb)rb.onclick=async()=>{rb.disabled=true;const m=await sb.from('scl_evenimente').insert({scula_id:s.id,tip:'predare_forja',data:L.start+'T06:00:00+02:00',utilaj:normU(s.locatie),reper:s.reper,obs:'Montare preluată din Forjate (prima zi din seria curentă)'});if(m.error){rb.disabled=false;return say('Nu s-a salvat: '+m.error.message,true);}say('Montarea a fost înregistrată din '+L.start.split('-').reverse().join('.'));await loadScule();openDet(s.id);};
  det.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>action(s,b.dataset.a,ev||[]));
 }
 async function action(s,tip,ev){
  const d=$('dform');const f=[];
  if(tip==='predare_forja')f.push(`<label>Ciocan<select name="u">${UTILAJE.map(u=>`<option>${u}</option>`).join('')}</select></label>`);
  if(tip==='demontare'){
-  const start=(ev.find(e=>['predare_forja','montare'].includes(e.tip))||{}).data;const u=normU(s.locatie);let prop=0,info='Nu am găsit predarea în forjă; scrie piesele manual.';
+  const start=(ev.find(e=>['predare_forja','montare'].includes(e.tip))||{}).data||(s.litera&&UTILAJE.includes(normU(s.locatie))?runStart(await forjate(),s,normU(s.locatie)):'');const u=normU(s.locatie);let prop=0,info='Nu am găsit predarea în forjă; scrie piesele manual.';
   if(start&&UTILAJE.includes(u)){const F=await forjate();const from=start.slice(0,10),lit=String(s.litera||'');
    const rows=F.filter(r=>r.rep===s.reper&&r.u===u&&r.d>=from&&(s.pozitie==='inf'?r.inf:r.sup)===lit);prop=rows.reduce((t,r)=>t+r.buc,0);
    info=`Din Forjate: ${rows.length} zile pe ${u} cu matrița ${lit} din ${roD(start)} → ${fmt(prop)} piese. Verifică și corectează dacă e cazul.`;}
