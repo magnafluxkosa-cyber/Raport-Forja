@@ -55,6 +55,7 @@ const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Bucharest'}).f
 const canWrite=()=>!!(key?perms.can_edit:perms.can_add);
 const message=text=>$('status').textContent=text;
 const current=()=>values(t,changes,$('date').value);
+const rfAfterRender=()=>{try{if(GROUP!=='forja')return;if(rfOn())rfAttach();else rfPanel();}catch(e){}};
 let planRows=null;
 function nextMpReper(date){if(!planRows||!/^\d{4}-\d{2}-\d{2}$/.test(date||''))return '';const d=Date.parse(date+'T00:00:00Z');for(let i=1;i<=14;i++){const x=new Date(d+i*864e5).toISOString().slice(0,10);const rep=String(planRows.find(r=>r.data===x)?.slots?.MP?.reper??'').trim();if(rep)return rep;}return '';}
 const DD03_SLOTS={'5T CH':'5 T CHINA','1,25 T':'1,25 T','2,5 T':'2,5 T','3T-BR':'3 T BR','3T ZR':'3 T ZR'};
@@ -208,7 +209,7 @@ function render(){cellEls={};editingAddr=null;syncLineUI();syncMat();dd51Plan();
  }
  $('paper').style.setProperty('--print-height','1044px');$('sheet').style.setProperty('--print-top',Math.max(0,(1044-height*printScale)/2)+'px');
  for(const im of t.images){const img=document.createElement('img');img.className='drawing';img.alt='Desen reper';img.src=im.data;Object.assign(img.style,{left:(t.widths.slice(0,im.col).reduce((s,w)=>s+w*7+5,0)+im.colOff)+'px',top:(t.heights.slice(0,im.row).reduce((s,h)=>s+h*4/3,0)+im.rowOff)+'px',width:im.width+'px',height:im.height+'px'});$('sheet').append(img);}
- controls();
+ controls();rfAfterRender();
 }
 function reperName(id){return String(id??'').trim().replace(/^FC-(FR-)?/,'');}
 function reperAddr(addr){return t.id==='DD-51'&&/^B(9|1\d|2[0-6])$/.test(addr);}
@@ -217,15 +218,70 @@ function edit(addr){if(!canWrite()||busy)return;editKey=addr;$('value').value=cu
 function discard(){return !dirty||confirm('Există modificări nesalvate. Continui fără să le salvezi?');}
 async function fresh(){t=templates.find(x=>x.id===$('template').value);key=null;version=null;dirty=false;if(!$('date').value)$('date').value=today();curDate=$('date').value;const dr=await loadDraft();changes=dr?.changes||{};$('name').value=dr?.name||t.title;render();message(dr?'Am reluat modificările nesalvate pentru acest șablon.':'Raport nou. Completează și salvează pentru a-l păstra.');}
 async function list(){const day=$('archiveDate').value;if(!day)return;const {data,error}=await sb.from('rf_documents').select('doc_key,content,updated_at').like('doc_key','rapoarte-sectie:'+GROUP+':%').not('doc_key','like','rapoarte-sectie:'+GROUP+':draft:%').eq('content->>date',day).order('updated_at',{ascending:false}).limit(200);if(error)throw error;archiveRows=data||[];$('archive').replaceChildren();archiveRows.forEach((row,i)=>{const o=document.createElement('option');o.value=i;o.textContent=(row.content.name||row.content.template)+' · '+new Date(row.updated_at).toLocaleTimeString('ro-RO')+' · '+(row.content.author||'');$('archive').append(o);});if(!archiveRows.length)$('archive').append(new Option('Niciun raport salvat în această zi',''));}
-async function save(){if(!canWrite()||busy)return;if(!$('date').value)throw Error('Completează data raportului.');busy=true;controls();try{const content={schema:1,template:t.id,date:$('date').value,name:$('name').value.trim()||t.title,changes,author:auth.user.email,templateSnapshot:t};const updated_at=new Date().toISOString();let q;
+/* ===== Legătura DD-51 (+ fișa de autocontrol) → Raport Forjă: operatorul nu mai completează de două ori ===== */
+const RF_U={'DD-51-2-5T':'2.5 T','DD-51-3-15TBR':'3 T BR','DD-51-3TZR':'3 T ZR','DD-51-5TCH':'5 T CHINA','DD-51-1-25T':'1.25 T'};
+const RF_DD51={bune:'E9',rebut:'E11',sch:'C3',sef:'C4',reper:'B8',
+ checks:[['A',28,'ABC'],['B',28,'DEFGH'],['C',32,'ABCDEFGHIJK'],['D',36,'ABCDE'],['E',36,'FGHIJ'],['F',40,'ABCD'],['G',40,'EF'],['H',40,'GH']],
+ team:{cioc:[5,6,7],deb:[10,11,12],cal:[15,16,17],alt:[20,21,22]}};
+let rfFrame=null,rfApi=null,rfTpl=null,rfFillT=null,rfBusy=false;
+const rfOn=()=>GROUP==='forja'&&t&&RF_U[t.id];
+const rfVal=a=>{const d=current();return String(d[a]??'').trim();};
+const rfNum=x=>{const m=String(x||'').replace(',','.').match(/-?\d+(\.\d+)?/);return m?Number(m[0]):'';};
+function rfChecks(){const out=[];const extra={C:12,D:6};
+ for(const [g,row,cols] of RF_DD51.checks){let all=true;[...cols].forEach((c,i)=>{const v=rfVal(c+row).toUpperCase();const nok=/^(NOK|NU|NOT ?OK|X)$/.test(v);const ok=!!v&&!nok;if(!ok)all=false;out.push({group:g,nr:i+1,checked:ok,bifat:ok,status:ok?'OK':(nok?'NOK':''),observatii:nok?'NOK pe DD-51':''});});
+  if(extra[g]&&extra[g]>cols.length)for(let n=cols.length+1;n<=extra[g];n++)out.push({group:g,nr:n,checked:all,bifat:all,status:all?'OK':'',observatii:''});}
+ return out;}
+async function rfFcData(rep,date){// fișa de autocontrol a reperului din aceeași zi: ciornă sau ultimul raport salvat
+ const ft=templates.find(x=>x.mat&&x.reper&&!/^DD-/.test(x.id)&&(normRep(x.reper)===normRep(rep)||normRep(rep).startsWith(normRep(x.reper))||(x.repKeys||[]).some(k=>normRep(k)===normRep(rep))));if(!ft)return null;
+ let ch=null;try{const {data}=await sb.from('rf_documents').select('content').eq('doc_key',draftKey(ft.id,date)).maybeSingle();if(data?.content?.changes&&Object.keys(data.content.changes).length)ch=data.content.changes;}catch(e){}
+ if(!ch){try{const {data}=await sb.from('rf_documents').select('content,updated_at').like('doc_key','rapoarte-sectie:'+GROUP+':'+date+':%').eq('content->>template',ft.id).order('updated_at',{ascending:false}).limit(1);if(data?.[0])ch=data[0].content.changes;}catch(e){}}
+ const vals=values(ft,ch||{},date);let hdr=0;for(let r=1;r<=ft.rows&&!hdr;r++)if(/^(ORA|NR\.?)$/i.test(String(vals['A'+r]??'').trim()))hdr=r;
+ const rows=[];if(hdr){const cote=[];for(let c=2;c<=9;c++){const a=col(c)+hdr;if(String(ft.cells[a]?.v??'').trim())cote.push(col(c));}
+  for(let r=hdr+1;r<=ft.rows;r++){const lab=String(vals['A'+r]??'').trim();if(/OBSERVA/i.test(String(vals['A'+r]??''))||!/^(\d{1,2}(:\d\d)?|PRIMA|ULTIMA|)$/i.test(lab))break;if(!lab&&!cote.some(c=>vals[c+r]))continue;
+   rows.push({vals:cote.map(c=>String(vals[c+r]??'').trim()),temp:String(vals['J'+r]??'').trim(),aspect:String(vals['K'+r]??'').trim()});}}
+ const m=ft.mat;return {id:ft.id,found:!!ch,ms:String(vals[m.sup]??'').trim(),hs:rfNum(vals[m.hsup]),mi:String(vals[m.inf]??'').trim(),hi:rfNum(vals[m.hinf]),rows};}
+async function rfFillData(withPanel){const rep=rfVal(RF_DD51.reper),date=$('date').value;const fc=rep?await rfFcData(rep,date):null;
+ const d={data:date,schimb:rfVal(RF_DD51.sch)||'1',utilaj:RF_U[t.id],reper:rep,buc:rfNum(rfVal(RF_DD51.bune)),rebut:rfNum(rfVal(RF_DD51.rebut))||0,mp_dd51:rfChecks(),edit_id:changes.__rfId||null};
+ if(fc){d.matritaSup=fc.ms;d.inaltimeSup=fc.hs;d.matritaInf=fc.mi;d.inaltimeInf=fc.hi;d.marcaj=(fc.ms||'')+(fc.mi||'');d.auto_rows=fc.rows;}
+ if(withPanel&&changes.__rfPanel)d.panel=changes.__rfPanel;rfFc=fc;return d;}
+let rfFc=null;
+function rfShowTeam(st){if(!st)return;const want={};const sec={Ciocanar:'cioc',Debavurare:'deb',Calibrare:'cal',Marcare:'cal'};const lists={cioc:[],deb:[],cal:[],alt:[]};
+ (st.operatori||[]).filter(o=>o.name).forEach(o=>{const k=sec[o.post]||'alt';lists[k].push((k==='alt'&&o.post?o.post+': ':'')+o.name+'|'+(o.hours||''));});
+ for(const [k,rows] of Object.entries(RF_DD51.team))rows.forEach((r,i)=>{const x=lists[k][i];want['H'+r]=x?(i+1)+': '+x.split('|')[0]:'';want['L'+r]=x?x.split('|')[1]:'';});
+ const sef=(st.sefi||[]).find(s=>s.name);if(sef)want[RF_DD51.sef]=sef.name;setAuto(want);}
+function rfPanel(){let p=$('rfPanel');if(!rfOn()){if(p)p.hidden=true;return null;}
+ if(!p){p=document.createElement('section');p.id='rfPanel';p.className='noPrint';p.style.cssText='margin:14px auto;max-width:1100px;background:#fff;border:1px solid #d6dce1;border-radius:12px;padding:12px';
+  p.innerHTML='<h2 style="margin:0 0 4px;font-size:18px">Raport Forjă · se completează din această foaie</h2><p style="margin:0 0 8px;color:#5d6770;font-size:13px">Data, schimbul, reperul, bucățile, verificarea A–H, matrițele și măsurătorile se iau automat din DD-51 și din fișa de autocontrol a reperului. Aici completezi doar operatorii, timpul pierdut, compresoarele și codul CAT. La „Salvează în cloud” se salvează și Raportul Forjă.</p><p id="rfStatus" style="margin:0 0 8px;font-size:14px;font-weight:600"></p><iframe id="rfFrame" title="Date Raport Forjă" style="width:100%;height:900px;border:0;border-radius:8px;background:#f3f6f9"></iframe>';
+  ($('paper').closest('.split')||$('paper')).after(p);if(!document.getElementById('rfPrintCss')){const st=document.createElement('style');st.id='rfPrintCss';st.textContent='@media print{#rfPanel{display:none!important}}';document.head.append(st);}}
+ p.hidden=false;return p;}
+async function rfAttach(){const p=rfPanel();if(!p)return;const fr=$('rfFrame');
+ if(rfFrame!==fr||!fr.src){rfFrame=fr;rfApi=null;fr.src='raport-forja.html?embed=1';fr.onload=async()=>{try{const w=fr.contentWindow;for(let i=0;i<50&&!w.RF_EMBED;i++)await new Promise(r=>setTimeout(r,100));if(!w.RF_EMBED)throw Error('Raport Forjă nu s-a încărcat.');await w.RF_EMBED.ready;rfApi=w.RF_EMBED;rfTpl=null;
+   const doc=fr.contentDocument;const onEdit=()=>{if(!rfApi||!rfOn())return;const st=rfApi.state();changes.__rfPanel=st;rfShowTeam(st);changed();clearTimeout(rfAttach.r);rfAttach.r=setTimeout(()=>render(),300);};
+   doc.addEventListener('change',onEdit,true);doc.addEventListener('input',()=>{clearTimeout(rfAttach.i);rfAttach.i=setTimeout(onEdit,600);},true);
+   const rs=()=>{try{fr.style.height=Math.max(500,doc.documentElement.scrollHeight+20)+'px';}catch(e){}};new ResizeObserver(rs).observe(doc.body);
+   await rfSync(true);}catch(e){$('rfStatus').textContent='Raport Forjă nu e disponibil: '+(e.message||e);}};}
+ else if(rfApi)rfQueue();}
+function rfQueue(){clearTimeout(rfFillT);rfFillT=setTimeout(()=>rfSync(false).catch(()=>{}),500);}
+let rfLastKey='';
+async function rfSync(withPanel){if(!rfApi||!rfOn())return;const k=t.id+'|'+$('date').value;const wp=withPanel||k!==rfLastKey;rfLastKey=k;
+ const d=await rfFillData(wp);if(wp&&!d.panel)d.panel={sefi:[],operatori:[],time_loss:[],compresoare:[]};const info=rfApi.fill(d);
+ const miss=[];if(!d.reper)miss.push('reperul');if(!(d.buc>0))miss.push('bucățile bune (E9)');if(d.reper&&!rfFc)miss.push('fișa de autocontrol a reperului');else if(rfFc&&!rfFc.found)miss.push('fișa de autocontrol nu e completată pe '+$('date').value.split('-').reverse().join('.'));
+ $('rfStatus').textContent=(info.template?'Fișă autocontrol: '+info.template+' · ':'')+(miss.length?'De completat încă: '+miss.join(', ')+'.':'Totul e preluat din foi. Verifică operatorii, timpul pierdut și compresoarele.');
+ if(wp&&changes.__rfPanel)rfShowTeam(changes.__rfPanel);}
+async function rfSave(){if(!rfOn())return '';if(!rfApi)return ' Raport Forjă nu s-a încărcat, nu a fost salvat.';
+ if(!changes.__rfId)changes.__rfId=crypto.randomUUID();const d=await rfFillData(true);rfApi.fill(d);const r=await rfApi.save();
+ if(r.ok)return ' Raport Forjă salvat automat (Forjate, Probleme, Program utilaje).';
+ const items=(r.val?.items||[]).filter(x=>!/^Nu a fost salvat/.test(x));return ' ATENȚIE: Raport Forjă NU a fost salvat. Lipsește: '+(items.join('; ')||r.msg||'necunoscut')+'.';}
+
+async function save(){if(!canWrite()||busy)return;if(!$('date').value)throw Error('Completează data raportului.');busy=true;controls();let rfMsg='';try{if(rfOn())rfMsg=await rfSave();const content={schema:1,template:t.id,date:$('date').value,name:$('name').value.trim()||t.title,changes,author:auth.user.email,templateSnapshot:t};const updated_at=new Date().toISOString();let q;
  if(key)q=sb.from('rf_documents').update({content,updated_at}).eq('doc_key',key).eq('updated_at',version).select('doc_key,updated_at');
  else q=sb.from('rf_documents').insert({doc_key:'rapoarte-sectie:'+GROUP+':'+content.date+':'+crypto.randomUUID(),content,updated_at}).select('doc_key,updated_at');
- const {data,error}=await q;if(error)throw error;if(!data?.length)throw Error('Raportul a fost modificat între timp sau nu ai drept de salvare. Redeschide-l din arhivă.');key=data[0].doc_key;version=data[0].updated_at;clearDraft();dirty=false;message('Raport salvat în cloud.');$('archiveDate').value=content.date;await list();
+ const {data,error}=await q;if(error)throw error;if(!data?.length)throw Error('Raportul a fost modificat între timp sau nu ai drept de salvare. Redeschide-l din arhivă.');key=data[0].doc_key;version=data[0].updated_at;clearDraft();dirty=false;message('Raport salvat în cloud.'+rfMsg);$('archiveDate').value=content.date;await list();
  }finally{busy=false;controls();}}
 function action(fn){return async()=>{try{await fn();}catch(e){message('Nu s-a finalizat: '+(e.message||e));}};}
 async function init(){
  auth=await root.ERPAuth.requireAuth({redirectToLogin:true,next:'rapoarte-sectie.html'});if(!auth)return;const access=await root.ERPAuth.getPageAccess('rapoarte-sectie',{user:auth.user,role:auth.role});if(!access?.allowed)throw Error(access?.message||'Nu ai acces la această pagină.');perms=access.permissions;sb=root.ERPAuth.getSupabaseClient();
- let modelContents;if(GROUP==='forja'){const resp=await fetch('rapoarte-sectie-forja-modele.json?v=5',{cache:'no-cache'});if(!resp.ok)throw Error('Modelele Forja nu s-au încărcat.');modelContents=await resp.json();const respFc=await fetch('rapoarte-sectie-forja-autocontrol.json?v=3',{cache:'no-cache'});if(respFc.ok)modelContents=modelContents.concat(await respFc.json());}if(GROUP==='forja'){/* 417-3595/96 și 7G-0521-22 sunt acum în rapoarte-sectie-forja-autocontrol.json (model unic) */}else{const {data:modelRows,error:modelError}=await sb.from('rf_documents').select('content').like('doc_key','rapoarte-sectie:'+GROUP+':template:v1:%');if(modelError)throw modelError;modelContents=(modelRows||[]).map(row=>row.content);}templates=modelContents.map(c=>expandTemplate(c)).sort((a,b)=>(a.order??99)-(b.order??99));if(!templates.length)throw Error('Modelele de raport nu sunt disponibile.');for(const x of templates)$('template').append(new Option(x.title,x.id));if(pageParam('embed'))document.body.classList.add('embed');if(pageParam('template')&&templates.some(x=>x.id===pageParam('template')))$('template').value=pageParam('template');$('archiveDate').value=today();$('app').hidden=false;if(!perms.can_edit)$('delete').hidden=true;$('loading').hidden=true;if(/^\d{4}-\d{2}-\d{2}$/.test(pageParam('date')))$('date').value=pageParam('date');fresh();loadPlan();loadTeamNames(true);loadReperNames(true);
+ let modelContents;if(GROUP==='forja'){const resp=await fetch('rapoarte-sectie-forja-modele.json?v=6',{cache:'no-cache'});if(!resp.ok)throw Error('Modelele Forja nu s-au încărcat.');modelContents=await resp.json();const respFc=await fetch('rapoarte-sectie-forja-autocontrol.json?v=3',{cache:'no-cache'});if(respFc.ok)modelContents=modelContents.concat(await respFc.json());}if(GROUP==='forja'){/* 417-3595/96 și 7G-0521-22 sunt acum în rapoarte-sectie-forja-autocontrol.json (model unic) */}else{const {data:modelRows,error:modelError}=await sb.from('rf_documents').select('content').like('doc_key','rapoarte-sectie:'+GROUP+':template:v1:%');if(modelError)throw modelError;modelContents=(modelRows||[]).map(row=>row.content);}templates=modelContents.map(c=>expandTemplate(c)).sort((a,b)=>(a.order??99)-(b.order??99));if(!templates.length)throw Error('Modelele de raport nu sunt disponibile.');for(const x of templates)$('template').append(new Option(x.title,x.id));if(pageParam('embed'))document.body.classList.add('embed');if(pageParam('template')&&templates.some(x=>x.id===pageParam('template')))$('template').value=pageParam('template');$('archiveDate').value=today();$('app').hidden=false;if(!perms.can_edit)$('delete').hidden=true;$('loading').hidden=true;if(/^\d{4}-\d{2}-\d{2}$/.test(pageParam('date')))$('date').value=pageParam('date');fresh();loadPlan();loadTeamNames(true);loadReperNames(true);
  $('template').onchange=()=>{if(!key||discard())fresh();else $('template').value=t.id;};$('new').onclick=()=>{if(discard())fresh();};$('date').onchange=action(async()=>{if(!$('date').value){$('date').value=today();}const nd=$('date').value,od=curDate;if(nd===od)return;
   if(key){if(dirty&&!discard()){$('date').value=od;return;}key=null;version=null;}
   else if(canWrite()&&t){clearTimeout(draftTimer);const au=changes.__auto||{};if(Object.keys(changes).filter(k=>!k.startsWith('__')&&au[k]!==changes[k]).length)await writeDraft(t.id,od,{changes:{...changes},name:$('name').value});}
