@@ -147,9 +147,22 @@ let forjPrev=null;function loadPrevForjate(){if(forjPrev)return;forjPrev='loadin
 let sclRows=null,sclLoading=null;
 const normU=x=>String(x||'').toUpperCase().replace(/\./g,',').replace(/\s+/g,' ').trim();
 const DD51_U={'DD-51-5TCH':'5 T CHINA','DD-51-3TZR':'3 T ZR','DD-51-2-5T':'2,5 T','DD-51-3-15TBR':'3 T BR','DD-51-1-25T':'1,25 T'};
-function loadScl(){if(sclRows||sclLoading)return;sclLoading=(async()=>{try{const {data,error}=await sb.from('scl_v_scule').select('cod_unic,reper,pozitie,litera,inaltime,locatie,stare').eq('stare','montată');if(error)throw error;sclRows=data||[];}catch(e){sclRows=[];}if(t)render();})();}
+/* matrițele în producție: întâi din fișele „Pregătire SDV” (Intră în producție pe utilaj), apoi din scl_v_scule */
+function fiseSdvRows(docs){const out=[];const all=[];docs.forEach(d=>Object.entries(d?.jobs||{}).forEach(([id,f])=>all.push([id,f])));
+ all.filter(([,f])=>f?.st?.dest?.rol==='productie'&&!f.st.dest.end).sort((a,b)=>String(b[1].st.dest.d).localeCompare(String(a[1].st.dest.d))).forEach(([id,f])=>{
+  const st=f.st,u=st.dest.u,v=st.DD121||{},rep=f.meta?.rep||'';const add=(r,p,l,h)=>{if(l)out.push({cod_unic:'fisa:'+id,reper:r,pozitie:p,litera:String(l).toUpperCase(),inaltime:h?String(h).replace(',','.'):null,locatie:u,stare:'montată',src:'pregatire-sdv'});};
+  if(u!=='MP'){add(rep,'sup',v.S_lit,v.S_h);add(rep,'inf',v.I_lit,v.I_h);return;}
+  const n=(st.mahle?2:3)+(st.xf||0);const ph=k=>({S:v['F'+k+'S_lit'],I:v['F'+k+'I_lit'],hS:v['F'+k+'S_g']||v['F'+k+'S_c'],hI:v['F'+k+'I_g']||v['F'+k+'I_c']});
+  let last=0;for(let k=n;k>=1;k--){const x=ph(k);if(x.S||x.I){last=k;break;}}
+  if(!st.mahle&&(v.z2||v.z3)){[[2,v.z2],[3,v.z3]].forEach(([k,r])=>{if(!r)return;const x=ph(k);add(r,'sup',x.S,x.hS);add(r,'inf',x.I,x.hI);});}
+  if(last){const x=ph(last);add(rep,'sup',x.S,x.hS);add(rep,'inf',x.I,x.hI);}});
+ return out;}
+function loadScl(){if(sclRows||sclLoading)return;sclLoading=(async()=>{let a=[],b=[];const y=new Date().getFullYear();
+ try{const {data}=await sb.from('rf_documents').select('doc_key,content').in('doc_key',['scularie-sdv:fise:'+y,'scularie-sdv:fise:'+(y-1)]);a=fiseSdvRows((data||[]).map(r=>r.content));}catch(e){a=[];}
+ try{const {data,error}=await sb.from('scl_v_scule').select('cod_unic,reper,pozitie,litera,inaltime,locatie,stare').eq('stare','montată');if(error)throw error;b=data||[];}catch(e){b=[];}
+ sclRows=a.concat(b);if(t)render();})();}
 // matrițele predate de sculărie pe un ciocan pentru un reper: {sup,inf} sau null
-function sclMounted(keys,u){if(!sclRows)return null;const k=keys.map(normRep).filter(Boolean);if(!k.length)return null;
+function sclMounted(keys,u){if(!sclRows)return null;const k=keys.map(normRep).filter(Boolean);if(!k.length)return null;if(!u&&GROUP==='maxipresa')u='MP';
  const ok=r=>{const rr=normRep(r.reper);return k.some(x=>rr===x||rr.startsWith(x)||x.startsWith(rr))&&(!u||normU(r.locatie)===normU(u));};
  const sup=sclRows.find(r=>ok(r)&&r.pozitie==='sup'),inf=sclRows.find(r=>ok(r)&&r.pozitie==='inf');return sup||inf?{sup,inf}:null;}
 const hTxt=h=>h!=null&&h!==''?'H '+String(h).replace('.',',')+' mm':'';
