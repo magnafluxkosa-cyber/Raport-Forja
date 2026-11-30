@@ -156,7 +156,7 @@ function fiseSdvRows(docs,mat){const out=[];const all=[];docs.forEach(d=>Object.
   const st=f.st,u=st.dest?.u||st.lucr?.u||f.meta?.u||'',v=st.DD121||{},rep=f.meta?.rep||'';
   const add=(r,p,l,h)=>{if(!l)return;const L=String(l).toUpperCase().trim();const k=fam(u)+'|'+nR(r)+'|'+(p==='sup'?'S':'I')+'|'+L;const s=inv[k];
    if(s&&(s.st==='trimis'||s.st==='cas'))return;const hh=(h&&String(h).trim())||(s&&s.h)||'';
-   out.push({cod_unic:'fisa:'+id,reper:r,pozitie:p,litera:L,inaltime:hh?String(hh).replace(',','.'):null,locatie:u,stare:'montată',src:'pregatire-sdv'});};
+   out.push({cod_unic:'fisa:'+id,reper:r,pozitie:p,litera:L,inaltime:hh?String(hh).replace(',','.'):null,locatie:u,stare:'montată',src:'pregatire-sdv',marcaj:String(st.marcaj||'').trim()});};
   if(u!=='MP'){add(rep,'sup',v.S_lit,v.S_h);add(rep,'inf',v.I_lit,v.I_h);return;}
   const n=(st.mahle?2:3)+(st.xf||0);const ph=k=>({S:v['F'+k+'S_lit'],I:v['F'+k+'I_lit'],hS:v['F'+k+'S_g']||v['F'+k+'S_c'],hI:v['F'+k+'I_g']||v['F'+k+'I_c']});
   let last=0;for(let k=n;k>=1;k--){const x=ph(k);if(x.S||x.I){last=k;break;}}
@@ -185,9 +185,11 @@ function syncDd51(){if(!t||!t.dd51mat)return;if(!sclRows){loadScl();return;}if(!
   if(m){sup=m.sup?m.sup.litera+(m.sup.inaltime!=null?' · '+hTxt(m.sup.inaltime):''):'';inf=m.inf?m.inf.litera+(m.inf.inaltime!=null?' · '+hTxt(m.inf.inaltime):''):'';}
   else if(forjRows){const r=lastMat({reper:rep,ciocan:u.replace('2,5 T','2.5 T')});if(r){sup=(r.matrita_sup||'')+(r.inaltime_sup?' · '+hTxt(r.inaltime_sup):'');inf=(r.matrita_inf||'')+(r.inaltime_inf?' · '+hTxt(r.inaltime_inf):'');}}}
  setAuto({[t.dd51mat.sup]:sup,[t.dd51mat.inf]:inf});}
+/* căsuța de lângă eticheta „MARCAJ” de pe fișa de autocontrol */
+function marcajAddr(){if(!t||!t.cells)return '';const la=Object.keys(t.cells).find(a=>String(t.cells[a]?.v??'').trim().toUpperCase()==='MARCAJ');if(!la)return '';const r=la.replace(/^[A-Z]+/,'');return t.cells['C'+r]?'C'+r:'';}
 function syncMat(){if(!t||!t.mat)return;if(!sclRows)loadScl();
  {const u=t.line&&!t.line.vars?CIOCAN_OF[changes.__ciocan||t.line.def]:(t.ciocan||'');const m=sclMounted(t.repKeys&&t.repKeys.length?t.repKeys:[t.reper],u);
-  if(m){setAuto({[t.mat.sup]:m.sup?.litera||'',[t.mat.hsup]:hTxt(m.sup?.inaltime),[t.mat.inf]:m.inf?.litera||'',[t.mat.hinf]:hTxt(m.inf?.inaltime)});return;}}
+  if(m){const mk=(m.sup&&m.sup.marcaj)||(m.inf&&m.inf.marcaj)||'';const ma=marcajAddr();const w={[t.mat.sup]:m.sup?.litera||'',[t.mat.hsup]:hTxt(m.sup?.inaltime),[t.mat.inf]:m.inf?.litera||'',[t.mat.hinf]:hTxt(m.inf?.inaltime)};if(ma&&mk)w[ma]=mk;setAuto(w);return;}}
  if(!forjRows){loadForjate();return;}const m=lastMat(t);if(!m&&!forjPrev)loadPrevForjate();const auto=changes.__auto||{};const want=m?{[t.mat.sup]:m.matrita_sup||'',[t.mat.hsup]:m.inaltime_sup?('H '+m.inaltime_sup+' mm'):'',[t.mat.inf]:m.matrita_inf||'',[t.mat.hinf]:m.inaltime_inf?('H '+m.inaltime_inf+' mm'):''}:{};
  for(const [a,x] of Object.entries(want)){if(!x)continue;if(!(a in changes)||auto[a]===changes[a]){changes[a]=x;auto[a]=x;}}changes.__auto=auto;}
 const isHandZone=addr=>!(t&&Array.isArray(t.hand))||t.hand.includes(addr);
