@@ -1157,6 +1157,19 @@
     const sb = getSupabaseClient();
     await registerAutoPage(sb, settings.pageKey);
 
+    /* administratorul are acces complet la orice pagină, inclusiv la cele noi, fără să-și dea singur drepturi în ACL */
+    if(user && cleanRole === 'admin'){
+      return publishResult({
+        allowed: true,
+        user,
+        role: cleanRole,
+        permissions: { can_view:true, can_add:true, can_edit:true, can_delete:true, can_export:true, can_import:true },
+        source: 'admin',
+        strictUserAcl: false,
+        message: ''
+      });
+    }
+
     let strictMap = null;
     if(user){
       strictMap = await loadUserPermissionMap(sb, user);
