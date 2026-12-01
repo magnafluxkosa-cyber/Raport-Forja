@@ -9,15 +9,17 @@ set "URL=https://kad-system.ro/login.html"
 set "DIR=%LOCALAPPDATA%\KAD"
 if not exist "%DIR%" mkdir "%DIR%"
 
-rem browserul: Chrome daca exista, altfel Edge (exista pe orice Windows 10/11)
+rem browserul: Brave sau Chrome daca exista, altfel Edge (exista pe orice Windows 10/11)
 set "BR="
-if exist "%ProgramFiles%\Google\Chrome\Application\chrome.exe" set "BR=%ProgramFiles%\Google\Chrome\Application\chrome.exe"
+if exist "%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe" set "BR=%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe"
+if not defined BR if exist "%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe" set "BR=%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe"
+if not defined BR if exist "%ProgramFiles%\Google\Chrome\Application\chrome.exe" set "BR=%ProgramFiles%\Google\Chrome\Application\chrome.exe"
 if not defined BR if exist "%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe" set "BR=%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"
 if not defined BR if exist "%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe" set "BR=%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"
 if not defined BR if exist "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" set "BR=%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"
 if not defined BR if exist "%ProgramFiles%\Microsoft\Edge\Application\msedge.exe" set "BR=%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"
 if not defined BR (
-  echo   Nu am gasit Chrome sau Edge pe acest calculator.
+  echo   Nu am gasit Brave, Chrome sau Edge pe acest calculator.
   echo   Instaleaza Google Chrome si ruleaza din nou.
   pause
   exit /b 1
