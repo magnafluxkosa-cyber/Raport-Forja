@@ -4727,6 +4727,7 @@ async function applyDomPermissions(pageKey, root, options) {
   var MAX_FAVORITE_PAGES = 20;
   var EXCLUDED_FAV_BAR_PAGES = {
     'zale-wip': true,
+    'registru-ambalare': true,
     'index': true,
     'pregatire-sdv': true,
     'program-sdv': true,
