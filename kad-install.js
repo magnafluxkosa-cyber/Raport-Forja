@@ -15,7 +15,7 @@
   var isEdge = /Edg\//.test(ua);
   var isSafari = /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|Chrome/.test(ua);
 
-  function standalone() { return displayMode.matches || navigator.standalone === true; }
+  function standalone() { return displayMode.matches || navigator.standalone === true || !!window.kadDesktop || /KAD-Desktop\//.test(ua); }
   function sync() { if (button) button.hidden = standalone(); }
 
   window.addEventListener('beforeinstallprompt', function (event) {
