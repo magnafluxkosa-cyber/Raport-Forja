@@ -4726,6 +4726,7 @@ async function applyDomPermissions(pageKey, root, options) {
   var RECENT_PAGES_STORAGE_KEY = 'user_recent_pages_v1';
   var MAX_FAVORITE_PAGES = 20;
   var EXCLUDED_FAV_BAR_PAGES = {
+    'zale-wip': true,
     'index': true,
     'pregatire-sdv': true,
     'program-sdv': true,
