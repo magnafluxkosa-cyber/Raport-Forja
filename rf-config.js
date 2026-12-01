@@ -4547,6 +4547,7 @@ async function applyDomPermissions(pageKey, root, options) {
     try {
       if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) return true;
       if (window.navigator && window.navigator.standalone === true) return true;
+      if (window.kadDesktop || /KAD-Desktop\//.test(navigator.userAgent || '')) return true;
     } catch (_) {}
     return false;
   }
