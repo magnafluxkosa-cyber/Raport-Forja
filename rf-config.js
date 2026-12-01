@@ -4517,7 +4517,7 @@ async function applyDomPermissions(pageKey, root, options) {
   }
 
   function ensurePwaHead(){
-    ensureLink('manifest', MANIFEST_HREF);
+    ensureLink('manifest', MANIFEST_HREF, { crossorigin: 'use-credentials' });
     ensureLink('apple-touch-icon', '/apple-touch-icon.png');
     ensureMeta('theme-color', THEME_COLOR);
     ensureMeta('application-name', APP_TITLE);
