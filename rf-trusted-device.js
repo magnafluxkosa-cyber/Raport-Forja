@@ -6,9 +6,9 @@
   var DEVICE_ID_KEY = 'rf_trusted_device_id_v1';
   var TOKEN_PREFIX = 'rf_trusted_device_token_v1:';
   var TABLE_NAME = 'rf_trusted_devices';
-  var DEFAULT_DAYS = 14;
-  var ADMIN_DAYS = 7;
-  var EDITOR_DAYS = 14;
+  var DEFAULT_DAYS = 30;
+  var ADMIN_DAYS = 30;
+  var EDITOR_DAYS = 30;
   var OPERATOR_DAYS = 30;
   var COOKIE_DEVICE = 'rf_td_device_v2';
   var VERSION = '2.0.0-20261002';
