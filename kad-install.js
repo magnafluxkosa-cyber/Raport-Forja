@@ -26,6 +26,16 @@
     sync();
   });
   if (displayMode.addEventListener) displayMode.addEventListener('change', sync);
+  /* aplicația e deja instalată pe acest calculator/telefon? (Chrome/Edge nu mai oferă instalarea în acest caz) */
+  async function checkInstalled() {
+    try {
+      if (!navigator.getInstalledRelatedApps) return false;
+      var apps = await navigator.getInstalledRelatedApps();
+      if (apps && apps.length) { installed = true; sync(); return true; }
+    } catch (_) {}
+    return false;
+  }
+  checkInstalled();
 
   function mount() {
     var style = document.createElement('style');
@@ -49,7 +59,8 @@
     }
     button.addEventListener('click', async function () {
       if (!pendingPrompt) {
-        help('Dacă browserul nu oferă încă instalarea directă, folosește opțiunea din meniul său. Denumirea poate varia în funcție de versiune și limbă.');
+        if (await checkInstalled()) { help('K.A.D este deja instalată pe acest dispozitiv. Caut-o în meniul Start (sau pe ecranul telefonului). Dacă nu o găsești: deschide chrome://apps (în Edge: edge://apps), clic dreapta pe K.A.D → Creează comenzi rapide.'); return; }
+        help('Browserul nu oferă instalarea directă. De obicei înseamnă că K.A.D e deja instalată: deschide chrome://apps (în Edge: edge://apps) și caut-o acolo — clic dreapta → Creează comenzi rapide ca să apară pe desktop și în Start. Dacă nu e acolo, folosește opțiunea din meniul browserului de mai jos.');
         return;
       }
       var prompt = pendingPrompt;
