@@ -164,6 +164,13 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
 .kad-fast-nav .kad-fast-nav-active{background:#0b5fa5 !important;color:#ffffff !important;border-color:#083b68 !important;pointer-events:none}
 @media (max-width:760px){.kad-fast-nav{width:100%;border-radius:12px}.kad-fast-nav .action-btn{flex:1;min-width:130px}}
 </style>
+<style id="plan-save-status-style">
+.plan-save-status{font-size:12px;font-weight:800;color:#0b1f46;padding:6px 10px;border-radius:999px;background:rgba(255,255,255,.72);border:1px solid rgba(29,29,29,.14);align-items:center}
+.plan-save-status.dirty{color:#8a4b00;background:#fff3cd}
+.plan-save-status.saving{color:#064f83;background:#dff0ff}
+.plan-save-status.saved{color:#116329;background:#dff7e6}
+.plan-save-status.error{color:#9b1c1c;background:#ffe1e1}
+</style>
 
 </head>
 <body>
@@ -175,8 +182,8 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
 <div class="info-chip">Model Excel</div>
 <nav class="kad-fast-nav" aria-label="Navigare rapidă prelucrări"><a class="action-btn" href="plan-livrari.html">Plan Livrări</a><a class="action-btn kad-fast-nav-active" href="planificare-prelucrari.html" aria-current="page">Planificare Prelucrări</a><a class="action-btn" href="inventar-prelucrari.html">Inventar Prelucrări</a></nav>
 <button class="action-btn" id="btnAddWeek" type="button">Adaugă săptămână</button>
-<button class="action-btn" id="btnToggleWeek" type="button">Ascunde/Arată săptămână</button><div class="paletteWrap" id="paletteWrap"><span class="paletteLabel">Culori</span><button class="paletteSwatch" type="button" data-fill-color="#ffffff" title="Alb" style="background:#ffffff"></button><button class="paletteSwatch" type="button" data-fill-color="#ffe699" title="Crem" style="background:#ffe699"></button><button class="paletteSwatch" type="button" data-fill-color="#ffff00" title="Galben" style="background:#ffff00"></button><button class="paletteSwatch" type="button" data-fill-color="#ffc000" title="Portocaliu" style="background:#ffc000"></button><button class="paletteSwatch" type="button" data-fill-color="#ff0000" title="Roșu" style="background:#ff0000"></button><button class="paletteSwatch" type="button" data-fill-color="#66ff33" title="Verde" style="background:#66ff33"></button><button class="paletteSwatch" type="button" data-fill-color="#05ffea" title="Turcoaz" style="background:#05ffea"></button><button class="paletteSwatch" type="button" data-fill-color="#bfbfbf" title="Gri" style="background:#bfbfbf"></button></div></div>
-<div class="subtitle">Structură preluată direct din foaia Excel „Planificare Prelucrari”. Aspectul tabelului este păstrat cât mai aproape de modelul original.</div>
+<button class="action-btn" id="btnToggleWeek" type="button">Ascunde/Arată săptămână</button><span class="plan-save-status" id="planSaveStatus" style="display:none"></span><div class="paletteWrap" id="paletteWrap"><span class="paletteLabel">Culori</span><button class="paletteSwatch" type="button" data-fill-color="#ffffff" title="Alb" style="background:#ffffff"></button><button class="paletteSwatch" type="button" data-fill-color="#ffe699" title="Crem" style="background:#ffe699"></button><button class="paletteSwatch" type="button" data-fill-color="#ffff00" title="Galben" style="background:#ffff00"></button><button class="paletteSwatch" type="button" data-fill-color="#ffc000" title="Portocaliu" style="background:#ffc000"></button><button class="paletteSwatch" type="button" data-fill-color="#ff0000" title="Roșu" style="background:#ff0000"></button><button class="paletteSwatch" type="button" data-fill-color="#66ff33" title="Verde" style="background:#66ff33"></button><button class="paletteSwatch" type="button" data-fill-color="#05ffea" title="Turcoaz" style="background:#05ffea"></button><button class="paletteSwatch" type="button" data-fill-color="#bfbfbf" title="Gri" style="background:#bfbfbf"></button></div></div>
+<div class="subtitle">Fiecare pătrat se salvează automat când ieși din el. Ce scriu colegii apare la tine în câteva secunde.</div>
 </div>
 </header>
 <section class="workspace">
@@ -199,6 +206,12 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
   const REMOTE_POLL_MS = 120000;
   const WEEK_SIZE = 7;
   const EMPTY_CELL_MARKER = '__KAD_EMPTY_CELL__';
+  /* v2: fiecare pătrat se salvează separat în planificare_prelucrari_cells (cheie rând:coloană),
+     setările (săptămâni adăugate/ascunse) în rf_documents 'planificare-prelucrari:settings'. */
+  const CELLS_TABLE = 'planificare_prelucrari_cells';
+  const SETTINGS_KEY = 'planificare-prelucrari:settings';
+  const CELLS_POLL_MS = 15000;
+  const SETTINGS_POLL_MS = 60000;
 
   const table = document.getElementById('planificareTable');
   const sheetScroll = document.getElementById('sheetScroll');
@@ -229,7 +242,15 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
     supa: null,
     bootstrapped: false,
     pendingScrollState: null,
-    canEdit: false
+    canEdit: false,
+    synced: {},
+    syncedSettings: { weeksAdded: 0, hiddenWeeks: [] },
+    settingsAt: '',
+    cloudReady: false,
+    lastSync: '',
+    retryTimer: 0,
+    saveError: false,
+    lastSavedAt: null
   };
   let cellRegistry = Object.create(null);
 
@@ -735,6 +756,7 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
     state.editingCell = cell;
     cell.classList.add('is-editing');
     const raw = cell.dataset.rawValue != null ? cell.dataset.rawValue : normalizeSpaces(cell.textContent);
+    cell.dataset.orig = normalizeSpaces(raw);
     cell.textContent = raw;
     const sel = window.getSelection && window.getSelection();
     if(sel && document.createRange){
@@ -749,6 +771,16 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
     if(!cell) return;
     const raw = normalizeSpaces(cell.textContent);
     cell.classList.remove('is-editing');
+    /* nemodificat: nu trimitem nimic (altfel am putea suprascrie ce a scris între timp un coleg) */
+    if(cell.dataset.orig != null && raw === cell.dataset.orig){
+      delete cell.dataset.orig;
+      state.editingCell = null;
+      if(cell.dataset.deferred){ delete cell.dataset.deferred; renderKey(getCellKey(cell)); }
+      else renderCellValue(cell, raw);
+      return;
+    }
+    delete cell.dataset.orig;
+    delete cell.dataset.deferred;
     setSparseValue(cell, raw);
     renderCellValue(cell, raw);
     state.editingCell = null;
@@ -773,41 +805,161 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
   function scheduleSave(){
     if(!state.canEdit) return;
     clearTimeout(state.saveTimer);
-    state.saveTimer = setTimeout(() => { saveToCloud(); }, SAVE_DEBOUNCE_MS);
+    state.saveTimer = setTimeout(() => { saveToCloud(); }, 400);
+    updateSaveStatus();
+  }
+  function localPair(key){
+    const has = Object.prototype.hasOwnProperty.call(state.cells, key);
+    const v = has ? normalizeSpaces(state.cells[key]) : '';
+    const c = normalizeColorValue(state.colors[key] || '');
+    return { v: v === '' ? null : v, c: c || null };
+  }
+  function syncedPair(key){
+    const s = state.synced[key];
+    return s ? { v: s.v == null || s.v === '' ? null : s.v, c: s.c || null } : { v: null, c: null };
+  }
+  function dirtyRows(){
+    const keys = new Set([].concat(Object.keys(state.cells), Object.keys(state.colors), Object.keys(state.synced)));
+    const out = [];
+    keys.forEach((key) => {
+      const a = localPair(key), b = syncedPair(key);
+      if(a.v !== b.v || a.c !== b.c) out.push({ key, v: a.v, c: a.c });
+    });
+    return out;
+  }
+  function hiddenList(list){
+    return Array.from(new Set((list || []).map((v) => Number(v)).filter((v) => Number.isFinite(v) && v > 0))).sort((a,b) => a - b);
+  }
+  function settingsDirty(){
+    return Number(state.weeksAdded || 0) !== Number(state.syncedSettings.weeksAdded || 0) ||
+      hiddenList(state.hiddenWeeks).join(',') !== hiddenList(state.syncedSettings.hiddenWeeks).join(',');
+  }
+  function timeHM(d){ return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0'); }
+  function updateSaveStatus(){
+    const el = document.getElementById('planSaveStatus');
+    if(!el) return;
+    if(!state.canEdit){ el.style.display = 'none'; return; }
+    el.style.display = 'inline-flex';
+    el.classList.remove('dirty','saving','saved','error');
+    if(!state.cloudReady){ el.textContent = 'Se încarcă…'; el.classList.add('saving'); return; }
+    const n = dirtyRows().length + (settingsDirty() ? 1 : 0);
+    if(state.saveError && n){ el.textContent = 'Eroare la salvare – reîncerc…'; el.classList.add('error'); return; }
+    if(state.saving){ el.textContent = 'Se salvează…'; el.classList.add('saving'); return; }
+    if(n){ el.textContent = 'Nesalvat: ' + n; el.classList.add('dirty'); return; }
+    el.textContent = state.lastSavedAt ? ('Salvat ✓ ' + timeHM(state.lastSavedAt)) : 'Totul e salvat';
+    el.classList.add('saved');
+  }
+  async function readSettings(){
+    const { data, error } = await state.supa.from('rf_documents').select('content,updated_at').eq('doc_key', SETTINGS_KEY).maybeSingle();
+    if(error) throw error;
+    const c = data && data.content && typeof data.content === 'object' ? data.content : {};
+    return { weeksAdded: Math.max(0, Number(c.weeksAdded || 0) || 0), hiddenWeeks: hiddenList(c.hiddenWeeks), updatedAt: data && data.updated_at || '' };
+  }
+  function applySettingsLocal(next){
+    let changed = false;
+    while(state.weeksAdded < next.weeksAdded){ addWeekInternal(false, true); changed = true; }
+    const hw = hiddenList(next.hiddenWeeks);
+    if(hw.join(',') !== hiddenList(state.hiddenWeeks).join(',')){ state.hiddenWeeks = hw; changed = true; }
+    if(changed){
+      state.pendingScrollState = { left: Math.max(0, sheetScroll.scrollLeft || 0), top: Math.max(0, sheetScroll.scrollTop || 0) };
+      rebuildVisuals();
+    }
+  }
+  async function saveSettings(){
+    const remote = await readSettings();
+    const base = state.syncedSettings;
+    const remoteHidden = new Set(remote.hiddenWeeks);
+    const local = new Set(hiddenList(state.hiddenWeeks));
+    const before = new Set(hiddenList(base.hiddenWeeks));
+    local.forEach((w) => { if(!before.has(w)) remoteHidden.add(w); });
+    before.forEach((w) => { if(!local.has(w)) remoteHidden.delete(w); });
+    const merged = { version: 2, weeksAdded: Math.max(remote.weeksAdded, Number(state.weeksAdded || 0)), hiddenWeeks: hiddenList(Array.from(remoteHidden)) };
+    const { data, error } = await state.supa.from('rf_documents').upsert({ doc_key: SETTINGS_KEY, content: merged, updated_at: new Date().toISOString() }, { onConflict: 'doc_key' }).select('updated_at').maybeSingle();
+    if(error) throw error;
+    state.syncedSettings = { weeksAdded: merged.weeksAdded, hiddenWeeks: merged.hiddenWeeks };
+    state.settingsAt = data && data.updated_at || state.settingsAt;
+    applySettingsLocal(merged);
   }
   async function saveToCloud(){
-    const payload = buildPayload();
-    const signature = buildSignature(payload);
-    saveLocalCache(payload);
-    state.currentSignature = signature;
+    if(!state.supa || !state.cloudReady || !state.canEdit) return;
     if(state.saving){ state.pendingSave = true; return; }
-    if(!state.supa) return;
     state.saving = true;
+    updateSaveStatus();
     try{
-      const { error } = await state.supa.from('rf_documents').upsert({ doc_key: DOC_KEY, content: payload }, { onConflict: 'doc_key' });
-      if(error) throw error;
-      state.lastSavedSignature = signature;
-    }catch(_err){}
+      const rows = dirtyRows();
+      if(rows.length){
+        const res = await state.supa.from(CELLS_TABLE).upsert(rows.map((r) => ({ cell_key: r.key, value: r.v, color: r.c })), { onConflict: 'cell_key' }).select('cell_key,value,color,updated_at');
+        if(res.error) throw res.error;
+        if(!res.data || res.data.length !== rows.length) throw new Error('Serverul nu a confirmat salvarea.');
+        res.data.forEach((d) => { state.synced[d.cell_key] = { v: d.value, c: d.color }; });
+      }
+      if(settingsDirty()) await saveSettings();
+      state.saveError = false;
+      state.lastSavedAt = new Date();
+      clearTimeout(state.retryTimer);
+    }catch(err){
+      console.warn('Planificare prelucrări – salvare', err);
+      state.saveError = true;
+      clearTimeout(state.retryTimer);
+      state.retryTimer = setTimeout(saveToCloud, 5000);
+    }
     state.saving = false;
+    updateSaveStatus();
     if(state.pendingSave){ state.pendingSave = false; saveToCloud(); }
   }
-  async function fetchRemote(){
-    if(!state.supa) return null;
-    try{
-      const { data, error } = await state.supa.from('rf_documents').select('content,updated_at').eq('doc_key', DOC_KEY).maybeSingle();
-      if(error) throw error;
-      if(!data || !data.content || typeof data.content !== 'object') return null;
-      state.cloudUpdatedAt = data.updated_at || state.cloudUpdatedAt;
-      return data.content;
-    }catch(_err){ return null; }
+  function renderKey(key){
+    const cell = cellRegistry[key];
+    if(!cell) return;
+    if(cell === state.editingCell){ cell.dataset.deferred = '1'; return; }
+    const raw = getSparseValue(key);
+    renderCellValue(cell, raw == null ? (cell.dataset.defaultRaw || '') : raw);
+    applyManualColorToCell(cell, getSparseColor(key));
   }
-  async function fetchRemoteMeta(){
-    if(!state.supa) return null;
+  function applyRemoteRow(r){
+    if(!r || !r.cell_key) return;
+    const key = r.cell_key;
+    const prev = syncedPair(key), loc = localPair(key);
+    const locallyDirty = loc.v !== prev.v || loc.c !== prev.c;
+    state.synced[key] = { v: r.value, c: r.color };
+    if(r.updated_at && r.updated_at > state.lastSync) state.lastSync = r.updated_at;
+    if(locallyDirty) return;
+    if(r.value == null || r.value === '') delete state.cells[key]; else state.cells[key] = r.value;
+    const c = normalizeColorValue(r.color || '');
+    if(c) state.colors[key] = c; else delete state.colors[key];
+    renderKey(key);
+  }
+  async function loadAllRows(){
+    const out = [];
+    for(let from = 0; ; from += 1000){
+      const res = await state.supa.from(CELLS_TABLE).select('cell_key,value,color,updated_at').order('cell_key').range(from, from + 999);
+      if(res.error) throw res.error;
+      out.push(...(res.data || []));
+      if(!res.data || res.data.length < 1000) break;
+    }
+    return out;
+  }
+  async function pollCells(){
+    if(!state.supa || !state.cloudReady || document.hidden) return;
     try{
-      const { data, error } = await state.supa.from('rf_documents').select('updated_at').eq('doc_key', DOC_KEY).maybeSingle();
-      if(error) throw error;
-      return data && data.updated_at ? data.updated_at : '';
-    }catch(_err){ return null; }
+      const since = state.lastSync ? new Date(Date.parse(state.lastSync) - 15000).toISOString() : '1970-01-01T00:00:00Z';
+      const res = await state.supa.from(CELLS_TABLE).select('cell_key,value,color,updated_at').gte('updated_at', since).order('updated_at').limit(2000);
+      if(!res.error) (res.data || []).forEach(applyRemoteRow);
+      updateSaveStatus();
+    }catch(_err){}
+  }
+  async function pollSettings(){
+    if(!state.supa || !state.cloudReady || document.hidden || state.saving) return;
+    try{
+      const remote = await readSettings();
+      if(remote.updatedAt && remote.updatedAt !== state.settingsAt){
+        state.settingsAt = remote.updatedAt;
+        const localDirty = settingsDirty();
+        state.syncedSettings = { weeksAdded: remote.weeksAdded, hiddenWeeks: remote.hiddenWeeks };
+        if(!localDirty) applySettingsLocal(remote);
+        else if(remote.weeksAdded > state.weeksAdded) applySettingsLocal({ weeksAdded: remote.weeksAdded, hiddenWeeks: state.hiddenWeeks });
+        updateSaveStatus();
+      }
+    }catch(_err){}
   }
   function normalizePayload(payload){
     if(!payload || typeof payload !== 'object') return { weeksAdded: 0, hiddenWeeks: [], cells: {}, colors: {} };
@@ -930,45 +1082,42 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
         state.supa = window.ERPAuth.getSupabaseClient();
       }
     }catch(_err){ state.supa = null; }
-    if(!state.supa) return;
-
+    if(!state.supa){ updateSaveStatus(); revealPlanningSheet(); return; }
     try{
-      state.channel = state.supa.channel('rf-planificare-prelucrari-live')
-        .on('postgres_changes', { event:'*', schema:'public', table:'rf_documents', filter:'doc_key=eq.' + DOC_KEY }, (payload) => {
-          const row = payload && payload.new ? payload.new : null;
-          if(!row || !row.content || typeof row.content !== 'object') return;
-          const content = normalizePayload(row.content);
-          if(content.clientId && content.clientId === state.clientId) return;
-          const signature = buildSignature(content);
-          if(signature === state.currentSignature || signature === state.lastAppliedRemoteSignature) return;
-          applyPayload(content, { remote: true });
+      const [settings, rows] = await Promise.all([readSettings(), loadAllRows()]);
+      const cells = {}, colors = {};
+      state.synced = {};
+      rows.forEach((r) => {
+        if(r.value != null && r.value !== '') cells[r.cell_key] = r.value;
+        if(r.color) colors[r.cell_key] = r.color;
+        state.synced[r.cell_key] = { v: r.value, c: r.color };
+        if(r.updated_at && r.updated_at > state.lastSync) state.lastSync = r.updated_at;
+      });
+      state.syncedSettings = { weeksAdded: settings.weeksAdded, hiddenWeeks: settings.hiddenWeeks };
+      state.settingsAt = settings.updatedAt;
+      applyPayload({ weeksAdded: settings.weeksAdded, hiddenWeeks: settings.hiddenWeeks, cells, colors }, { remote: true, force: true });
+      state.cloudReady = true;
+    }catch(err){
+      console.warn('Planificare prelucrări – încărcare', err);
+      const el = document.getElementById('planSaveStatus');
+      if(el){ el.style.display = 'inline-flex'; el.textContent = 'Eroare la încărcare – reîncarcă pagina'; el.classList.add('error'); }
+      revealPlanningSheet();
+      return;
+    }
+    revealPlanningSheet();
+    updateSaveStatus();
+    try{
+      state.channel = state.supa.channel('rf-planificare-prelucrari-cells')
+        .on('postgres_changes', { event:'*', schema:'public', table: CELLS_TABLE }, (payload) => {
+          if(payload && payload.new) applyRemoteRow(payload.new);
+          updateSaveStatus();
         })
         .subscribe();
     }catch(_err){}
-
-    const remote = await fetchRemote();
-    if(remote){
-      const remotePayload = normalizePayload(remote);
-      const remoteSig = buildSignature(remotePayload);
-      const localSig = buildSignature({ weeksAdded: state.weeksAdded, hiddenWeeks: state.hiddenWeeks, cells: state.cells });
-      if(remoteSig && remoteSig !== localSig){
-        applyPayload(remotePayload, { remote: true, force: true });
-      }
-    }
-
     clearInterval(state.pollTimer);
-    state.pollTimer = setInterval(async () => {
-      if(document.hidden) return;
-      const metaUpdatedAt = await fetchRemoteMeta();
-      if(metaUpdatedAt && metaUpdatedAt === state.cloudUpdatedAt) return;
-      const payload = await fetchRemote();
-      if(!payload) return;
-      const normalized = normalizePayload(payload);
-      const signature = buildSignature(normalized);
-      if(signature !== state.currentSignature && signature !== state.lastAppliedRemoteSignature && normalized.clientId !== state.clientId){
-        applyPayload(normalized, { remote: true });
-      }
-    }, REMOTE_POLL_MS);
+    state.pollTimer = setInterval(pollCells, CELLS_POLL_MS);
+    setInterval(pollSettings, SETTINGS_POLL_MS);
+    document.addEventListener('visibilitychange', () => { if(!document.hidden){ pollCells(); pollSettings(); } });
   }
 
   table.addEventListener('focusin', (event) => {
@@ -986,8 +1135,7 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
     const cell = event.target && event.target.closest ? event.target.closest(editableSelector) : null;
     if(!cell) return;
     if(!state.canEdit) return;
-    setSparseValue(cell, cell.textContent);
-    scheduleSave();
+    updateSaveStatus();
   });
   table.addEventListener('keydown', (event) => {
     const cell = event.target && event.target.closest ? event.target.closest(editableSelector) : null;
@@ -1176,7 +1324,16 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
     }
   });
   sheetScroll.addEventListener('scroll', schedulePersistScroll, { passive:true });
-  window.addEventListener('beforeunload', persistScrollState);
+  window.addEventListener('beforeunload', (event) => {
+    persistScrollState();
+    if(state.editingCell){ try{ state.editingCell.blur(); }catch(_err){} }
+    if(state.canEdit && state.cloudReady && (dirtyRows().length || settingsDirty())){
+      saveToCloud();
+      event.preventDefault();
+      event.returnValue = 'Se salvează ultimele modificări…';
+      return event.returnValue;
+    }
+  });
   window.addEventListener('pagehide', persistScrollState);
   document.addEventListener('visibilitychange', () => { if(document.hidden) persistScrollState(); });
 
@@ -1196,13 +1353,12 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
       }
 
       rebuildVisuals();
-      const local = loadLocalCache();
-      if(local) applyPayload(local, { force: true });
       state.currentSignature = buildSignature({ weeksAdded: state.weeksAdded, hiddenWeeks: state.hiddenWeeks, cells: state.cells, colors: state.colors });
+      updateSaveStatus();
+      await initCloud();
       restoreScrollState();
-      revealPlanningSheet();
-      initCloud().catch(() => {});
-    }finally{
+    }catch(err){
+      console.warn('Planificare prelucrări – pornire', err);
       revealPlanningSheet();
     }
   })();
