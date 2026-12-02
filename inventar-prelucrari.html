@@ -960,34 +960,126 @@
         return normalizePayload(JSON.parse(raw));
       }catch(_err){ return null; }
     }
+    /* ---- salvare sigură: trimitem doar căsuțele modificate de noi, peste versiunea curentă din cloud ---- */
+    function clonePayload(p){ return JSON.parse(JSON.stringify(p || createBlankPayload())); }
+    function cellOf(p, mk, model, col){
+      const m = p && p.months && p.months[mk];
+      const r = m && m.rows && m.rows[model];
+      return r && r[col] != null ? String(r[col]) : '';
+    }
+    function setCell(p, mk, model, col, value){
+      if(!p.months[mk]){
+        const y = Number(mk.slice(0,4)), mo = Number(mk.slice(5,7));
+        const rows = {};
+        MODELS.forEach((m) => { rows[m.model] = normalizeRow({}); });
+        p.months[mk] = { year:y, month:mo, monthName:MONTHS[mo-1] || '', rows };
+      }
+      if(!p.months[mk].rows[model]) p.months[mk].rows[model] = normalizeRow({});
+      p.months[mk].rows[model][col] = value;
+    }
+    function forEachCell(p1, p2, fn){
+      const keys = new Set([].concat(Object.keys((p1 && p1.months) || {}), Object.keys((p2 && p2.months) || {})));
+      keys.forEach((mk) => MODELS.forEach((m) => COLUMNS.forEach((c) => fn(mk, m.model, c.key))));
+    }
+    function localChanges(){
+      const out = [];
+      forEachCell(state.payload, state.base, (mk, model, col) => {
+        const v = cellOf(state.payload, mk, model, col);
+        if(v !== cellOf(state.base, mk, model, col)) out.push([mk, model, col, v]);
+      });
+      return out;
+    }
+    /* aduce în pagină ce au salvat alții, fără să atingă ce ai modificat tu și n-ai salvat încă */
+    function mergeRemoteIntoLocal(remote){
+      let changed = false;
+      forEachCell(remote, state.base, (mk, model, col) => {
+        const r = cellOf(remote, mk, model, col);
+        const b = cellOf(state.base, mk, model, col);
+        if(r === b) return;
+        if(cellOf(state.payload, mk, model, col) === b){ setCell(state.payload, mk, model, col, r); changed = true; }
+      });
+      state.base = clonePayload(remote);
+      state.cloudUpdatedAt = remote.updatedAt || state.cloudUpdatedAt;
+      return changed;
+    }
     async function loadData(){
       updateStatus('Se încarcă datele...');
       state.supa = getSupabaseClient();
       let payload = null;
-      try{ payload = await readCloudPayload(); }catch(err){ console.warn('Inventar Prelucrari cloud load', err); }
-      if(!payload) payload = readLocal();
+      state.cloudOk = false;
+      try{
+        payload = await readCloudPayload();
+        state.cloudOk = true;
+      }catch(err){
+        console.warn('Inventar Prelucrari cloud load', err);
+      }
+      if(!state.cloudOk){
+        /* fără date din cloud nu lăsăm salvarea: am putea scrie o copie veche peste datele bune */
+        payload = readLocal() || createBlankPayload();
+        state.payload = normalizePayload(payload);
+        state.base = clonePayload(state.payload);
+        setDirty(false);
+        renderTable();
+        updateStatus('NU s-au putut încărca datele din cloud – salvarea e blocată. Apasă „Reîncarcă”.');
+        if(btnSave) btnSave.disabled = true;
+        return;
+      }
       if(!payload) payload = createBlankPayload();
       state.payload = normalizePayload(payload);
+      state.base = clonePayload(state.payload);
+      state.cloudUpdatedAt = state.payload.updatedAt || '';
       saveLocal(state.payload);
+      if(btnSave) btnSave.disabled = !state.canEdit;
       setDirty(false);
       renderTable();
     }
     async function saveData(){
       if(!state.canEdit) return;
+      if(!state.cloudOk){ window.alert('Datele nu au fost încărcate din cloud, așa că salvarea e blocată. Apasă „Reîncarcă” și încearcă din nou.'); return; }
+      if(state.saving) return;
       state.saving = true;
       updateStatus();
       try{
-        const saved = await writeCloudPayload(state.payload);
-        state.payload = normalizePayload(saved || state.payload);
-        saveLocal(state.payload);
-        setDirty(false);
+        const changes = localChanges();
+        const remote = (await readCloudPayload()) || createBlankPayload();
+        const merged = clonePayload(remote);
+        changes.forEach(([mk, model, col, v]) => setCell(merged, mk, model, col, v));
+        const saved = await writeCloudPayload(merged);
+        const clean = normalizePayload(saved || merged);
+        clean.updatedAt = '';
+        const fresh = await readCloudPayload().catch(() => null);
+        state.base = clonePayload(fresh || clean);
+        state.cloudUpdatedAt = (fresh && fresh.updatedAt) || state.cloudUpdatedAt;
+        /* păstrăm ce s-a mai scris în pagină cât timp se salva */
+        const pending = localChanges().filter(([mk, model, col, v]) => !changes.some((c) => c[0] === mk && c[1] === model && c[2] === col && c[3] === v));
+        state.payload = clonePayload(state.base);
+        pending.forEach(([mk, model, col, v]) => setCell(state.payload, mk, model, col, v));
+        saveLocal(state.base);
+        setDirty(pending.length > 0);
+        if(document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('cell-input')){ /* nu redesenăm sub cursor */ }
+        else renderTable();
       }catch(err){
         console.error('Inventar Prelucrari save', err);
-        window.alert('Nu am putut salva în cloud. Verifică conexiunea și permisiunile.');
+        window.alert('Nu am putut salva în cloud. Verifică conexiunea și permisiunile. Modificările tale sunt încă în pagină – încearcă din nou.');
       }finally{
         state.saving = false;
         updateStatus();
       }
+    }
+    async function refreshFromCloud(){
+      if(!state.supa || !state.cloudOk || state.saving || document.hidden) return;
+      try{
+        const res = await state.supa.from('rf_documents').select('updated_at').eq('doc_key', DOC_KEY).maybeSingle();
+        const at = res && res.data && res.data.updated_at;
+        if(!at || at === state.cloudUpdatedAt) return;
+        const remote = await readCloudPayload();
+        if(!remote) return;
+        const changed = mergeRemoteIntoLocal(remote);
+        state.cloudUpdatedAt = at;
+        setDirty(localChanges().length > 0);
+        const typing = document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('cell-input');
+        if(changed && !typing){ renderTable(); updateStatus('Actualizat cu modificările colegilor'); }
+      }catch(_err){}
     }
     function clearCurrentMonth(){
       if(!state.canEdit) return;
@@ -1305,7 +1397,10 @@
     yearSelect.addEventListener('change', () => { state.currentYear = Number(yearSelect.value) || state.currentYear; renderTable(); });
     monthSelect.addEventListener('change', () => { state.currentMonth = Number(monthSelect.value) || state.currentMonth; renderTable(); });
     searchInput.addEventListener('input', renderTable);
-    btnReload.addEventListener('click', loadData);
+    btnReload.addEventListener('click', () => {
+      if(state.dirty && !window.confirm('Ai modificări nesalvate. Reîncarci și le pierzi?')) return;
+      loadData();
+    });
     btnSave.addEventListener('click', saveData);
     btnClearMonth.addEventListener('click', clearCurrentMonth);
     btnImportExcel.addEventListener('click', (event) => {
@@ -1344,6 +1439,8 @@
       const allowed = await initAccess();
       if(!allowed) return;
       await loadData();
+      setInterval(refreshFromCloud, 20000);
+      document.addEventListener('visibilitychange', () => { if(!document.hidden) refreshFromCloud(); });
       window.KAD_INVENTAR_PRELUCRARI_READY = true;
     }
     init();
