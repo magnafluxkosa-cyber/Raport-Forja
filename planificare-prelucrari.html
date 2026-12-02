@@ -281,10 +281,11 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
     return true;
   }
   function applyEditLock(){
+    const editable = !!(state.canEdit && state.cloudReady);
     Array.from(table.querySelectorAll(editableSelector)).forEach((cell) => {
-      cell.setAttribute('contenteditable', state.canEdit ? 'true' : 'false');
+      cell.setAttribute('contenteditable', editable ? 'true' : 'false');
       cell.setAttribute('spellcheck', 'false');
-      cell.setAttribute('tabindex', state.canEdit ? '0' : '-1');
+      cell.setAttribute('tabindex', editable ? '0' : '-1');
     });
     [addWeekBtn, toggleWeekBtn].forEach((btn) => { if(btn) btn.disabled = !state.canEdit; });
     Array.from(document.querySelectorAll('.color-swatch-btn')).forEach((btn) => { btn.disabled = !state.canEdit; btn.style.opacity = state.canEdit ? '1' : '.55'; btn.style.cursor = state.canEdit ? 'pointer' : 'not-allowed'; });
@@ -506,7 +507,8 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
     if(hidden.has(clean)) hidden.delete(clean);
     else hidden.add(clean);
     state.hiddenWeeks = Array.from(hidden).sort((a,b) => a - b);
-    applyHiddenWeeks();
+    state.pendingScrollState = { left: Math.max(0, sheetScroll.scrollLeft || 0), top: Math.max(0, sheetScroll.scrollTop || 0) };
+    rebuildVisuals();
     state.currentSignature = buildSignature({ weeksAdded: state.weeksAdded, hiddenWeeks: state.hiddenWeeks, cells: state.cells, colors: state.colors });
     saveLocalCache(buildPayload());
     scheduleSave();
@@ -671,7 +673,9 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
       for(let c = start; c < start + span; c++) weekendCols.add(c);
     });
     if(!weekendCols.size) return;
+    const hiddenCols = hiddenColumnSet();
     Array.from(table.querySelectorAll(editableSelector)).forEach((cell) => {
+      if(isInHiddenCols(cell, hiddenCols)) return;
       const start = Number(cell.dataset.gridCol || 0);
       const span = Number(cell.dataset.gridColspan || 1);
       for(let c = start; c < start + span; c++){
@@ -683,14 +687,37 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
     });
   }
 
+  /* coloanele săptămânilor ascunse: nu mai pierdem timp să le desenăm (se desenează când le arăți) */
+  function hiddenColumnSet(){
+    const hidden = new Set((state.hiddenWeeks || []).map((value) => Number(value)).filter((value) => Number.isFinite(value) && value > 0));
+    const cols = new Set();
+    if(!hidden.size) return cols;
+    getWeekHeaderCells().forEach((cell) => {
+      const match = normalizeSpaces(cell.textContent).match(/Week\s+(\d+)/i);
+      const weekNo = match ? Number(match[1]) : null;
+      if(weekNo && hidden.has(weekNo)) getWeekColumns(cell).forEach((c) => cols.add(c));
+    });
+    return cols;
+  }
+  function isInHiddenCols(cell, cols){
+    if(!cols.size) return false;
+    const start = Number(cell.dataset.gridCol || 0);
+    const span = Math.max(1, Number(cell.dataset.gridColspan || 1) || 1);
+    for(let c = start; c < start + span; c++){ if(!cols.has(c)) return false; }
+    return true;
+  }
   function applyStoredColors(){
+    const hiddenCols = hiddenColumnSet();
     Array.from(table.querySelectorAll(editableSelector)).forEach((cell) => {
+      if(isInHiddenCols(cell, hiddenCols)) return;
       const color = getSparseColor(getCellKey(cell));
       applyManualColorToCell(cell, color);
     });
   }
   function hydrateCells(){
+    const hiddenCols = hiddenColumnSet();
     Array.from(table.querySelectorAll(editableSelector)).forEach((cell) => {
+      if(isInHiddenCols(cell, hiddenCols)){ markDefaultRaw(cell); return; }
       cell.classList.add('editable-grid-cell');
       cell.setAttribute('contenteditable', state.canEdit ? 'true' : 'false');
       cell.setAttribute('spellcheck','false');
@@ -714,6 +741,7 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
     });
   }
   function normalizeWeekTypography(){
+    const hiddenCols = hiddenColumnSet();
     const rows = Array.from(table.rows || []);
     rows.forEach((row, rowIndex) => {
       if(rowIndex < 3) return;
@@ -724,7 +752,7 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
       for(let i = frozenCols + WEEK_SIZE; i < cells.length; i++){
         const tpl = template[(i - frozenCols) % WEEK_SIZE];
         const cell = cells[i];
-        if(!tpl || !cell) continue;
+        if(!tpl || !cell || isInHiddenCols(cell, hiddenCols)) continue;
         if(!cellHasExplicitTypography(cell) && cellHasExplicitTypography(tpl)){
           copyCellTypography(tpl, cell);
         }
@@ -736,10 +764,11 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
     hydrateCells();
     applyEditLock();
     normalizeWeekTypography();
-    applyFrozenColumns();
-    applyWeekendHighlight();
+    /* întâi ascundem săptămânile ascunse, abia apoi măsurăm coloanele (altfel browserul calculează tot tabelul) */
     applyHiddenWeeks();
+    applyWeekendHighlight();
     applyStoredColors();
+    applyFrozenColumns();
     restoreScrollState();
   }
   function focusCell(cell){
@@ -892,6 +921,7 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
         if(res.error) throw res.error;
         if(!res.data || res.data.length !== rows.length) throw new Error('Serverul nu a confirmat salvarea.');
         res.data.forEach((d) => { state.synced[d.cell_key] = { v: d.value, c: d.color }; });
+        saveViewCache();
       }
       if(settingsDirty()) await saveSettings();
       state.saveError = false;
@@ -922,6 +952,7 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
     const locallyDirty = loc.v !== prev.v || loc.c !== prev.c;
     state.synced[key] = { v: r.value, c: r.color };
     if(r.updated_at && r.updated_at > state.lastSync) state.lastSync = r.updated_at;
+    saveViewCache();
     if(locallyDirty) return;
     if(r.value == null || r.value === '') delete state.cells[key]; else state.cells[key] = r.value;
     const c = normalizeColorValue(r.color || '');
@@ -929,14 +960,32 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
     renderKey(key);
   }
   async function loadAllRows(){
+    /* 5 cereri în paralel (câte 1000 de pătrate), apoi continuăm doar dacă mai sunt */
     const out = [];
-    for(let from = 0; ; from += 1000){
-      const res = await state.supa.from(CELLS_TABLE).select('cell_key,value,color,updated_at').order('cell_key').range(from, from + 999);
-      if(res.error) throw res.error;
-      out.push(...(res.data || []));
-      if(!res.data || res.data.length < 1000) break;
+    let from = 0;
+    for(;;){
+      const batch = await Promise.all([0,1,2,3,4].map((i) => state.supa.from(CELLS_TABLE).select('cell_key,value,color,updated_at').order('cell_key').range(from + i * 1000, from + i * 1000 + 999)));
+      let full = true;
+      batch.forEach((res) => {
+        if(res.error) throw res.error;
+        out.push(...(res.data || []));
+        if(!res.data || res.data.length < 1000) full = false;
+      });
+      if(!full) break;
+      from += 5000;
     }
     return out;
+  }
+  const VIEW_CACHE_KEY = 'kad-planificare-prelucrari-v2-cache';
+  let viewCacheTimer = 0;
+  function saveViewCache(){
+    clearTimeout(viewCacheTimer);
+    viewCacheTimer = setTimeout(() => {
+      try{ localStorage.setItem(VIEW_CACHE_KEY, JSON.stringify({ weeksAdded: state.syncedSettings.weeksAdded, hiddenWeeks: state.syncedSettings.hiddenWeeks, cells: Object.keys(state.synced).reduce((a,k) => { const v = state.synced[k].v; if(v != null && v !== '') a[k] = v; return a; }, {}), colors: Object.keys(state.synced).reduce((a,k) => { const c = state.synced[k].c; if(c) a[k] = c; return a; }, {}), at: Date.now() })); }catch(_err){}
+    }, 1500);
+  }
+  function readViewCache(){
+    try{ const c = JSON.parse(localStorage.getItem(VIEW_CACHE_KEY) || 'null'); return c && typeof c === 'object' && c.cells ? c : null; }catch(_err){ return null; }
   }
   async function pollCells(){
     if(!state.supa || !state.cloudReady || document.hidden) return;
@@ -1095,8 +1144,10 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
       });
       state.syncedSettings = { weeksAdded: settings.weeksAdded, hiddenWeeks: settings.hiddenWeeks };
       state.settingsAt = settings.updatedAt;
-      applyPayload({ weeksAdded: settings.weeksAdded, hiddenWeeks: settings.hiddenWeeks, cells, colors }, { remote: true, force: true });
+      applyPayload({ weeksAdded: settings.weeksAdded, hiddenWeeks: settings.hiddenWeeks, cells, colors }, { remote: true, force: !state.shownFromCache });
       state.cloudReady = true;
+      applyEditLock();
+      saveViewCache();
     }catch(err){
       console.warn('Planificare prelucrări – încărcare', err);
       const el = document.getElementById('planSaveStatus');
@@ -1123,12 +1174,12 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
   table.addEventListener('focusin', (event) => {
     const cell = event.target && event.target.closest ? event.target.closest(editableSelector) : null;
     if(!cell) return;
-    if(!state.canEdit){ try{ cell.blur(); }catch(_err){} return; }
+    if(!state.canEdit || !state.cloudReady){ try{ cell.blur(); }catch(_err){} return; }
     handleFocusIn(cell);
   });
   table.addEventListener('focusout', (event) => {
     const cell = event.target && event.target.closest ? event.target.closest(editableSelector) : null;
-    if(!cell || !state.canEdit) return;
+    if(!cell || !state.canEdit || !state.cloudReady || cell !== state.editingCell) return;
     handleCommit(cell);
   });
   table.addEventListener('input', (event) => {
@@ -1352,7 +1403,15 @@ body{margin:0;font-family:Calibri,Arial,sans-serif;background:var(--bg);color:va
         state.hiddenWeeks = layout.hiddenWeeks || [];
       }
 
-      rebuildVisuals();
+      const cached = readViewCache();
+      if(cached){
+        /* afișăm imediat ultima variantă văzută pe acest calculator; editarea pornește după ce vin datele din cloud */
+        state.shownFromCache = true;
+        applyPayload({ weeksAdded: cached.weeksAdded, hiddenWeeks: cached.hiddenWeeks, cells: cached.cells, colors: cached.colors }, { force: true });
+        revealPlanningSheet();
+      }else{
+        rebuildVisuals();
+      }
       state.currentSignature = buildSignature({ weeksAdded: state.weeksAdded, hiddenWeeks: state.hiddenWeeks, cells: state.cells, colors: state.colors });
       updateSaveStatus();
       await initCloud();
