@@ -82,15 +82,13 @@
   }
 
   function winBlock() {
-    return '<a class="ki-big" href="/instaleaza-kad.cmd" download="Instaleaza K.A.D.cmd">⬇ Descarcă instalatorul K.A.D</a>' +
-      '<ol class="ki-steps"><li>Apasă butonul de mai sus.</li>' +
-      '<li>Deschide fișierul descărcat <b>Instaleaza K.A.D</b> (dublu-clic).</li>' +
-      '<li>Dacă apare <b>„Windows a protejat PC-ul”</b>: <b>Mai multe informații</b> → <b>Rulează oricum</b>. Dacă browserul întreabă la descărcare: <b>Păstrează</b>.</li></ol>' +
-      '<p class="ki-sm">Pune K.A.D pe Desktop și în meniul Start și o deschide ca aplicație, în fereastra ei. Nu instalează nimic altceva.</p>' +
-      '<details class="ki-sm"><summary>Altfel, din meniul browserului</summary>' +
-      (isEdge ? '<p>Meniul <b>…</b> → <b>Aplicații</b> → <b>Instalează acest site ca aplicație</b>.</p>' :
-        '<p>Meniul <b>⋮</b> → <b>Transmite, salvează și distribuie</b> → <b>Instalează pagina ca aplicație</b>.</p>') +
-      '<p>Dacă nu apare: aplicația e probabil deja instalată — deschide <b>' + (isEdge ? 'edge://apps' : 'chrome://apps') + '</b>, clic dreapta pe K.A.D → <b>Creează comenzi rapide</b>.</p></details>';
+    var isBrave = !!(navigator.brave);
+    var appsUrl = isEdge ? 'edge://apps' : (isBrave ? 'brave://apps' : 'chrome://apps');
+    var steps = isEdge
+      ? '<li>Apasă meniul <span class="ki-k">…</span> din dreapta sus.</li><li>Alege <b>Aplicații</b> → <b>Instalează acest site ca aplicație</b>.</li>'
+      : '<li>Apasă meniul <span class="ki-k">' + (isBrave ? '≡' : '⋮') + '</span> din dreapta sus.</li><li>Alege <b>Transmite, salvează și distribuie</b> → <b>Instalează pagina ca aplicație</b> (sau direct <b>Instalează K.A.D…</b>).</li>';
+    return '<p>Browserul nu a oferit instalarea directă. De obicei înseamnă că <b>K.A.D este deja instalată</b> pe acest calculator: caut-o în meniul Start sau deschide <b>' + appsUrl + '</b>.</p>' +
+      '<p class="ki-sm">Dacă nu e instalată, din meniul browserului:</p><ol class="ki-steps">' + steps + '</ol>';
   }
 
   function mount() {
