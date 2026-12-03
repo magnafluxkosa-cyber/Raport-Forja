@@ -86,7 +86,7 @@ function canonName(x,names){const raw=clean(x);if(!raw||!names||!names.length)re
  const c=names.map(n=>[n,lev(k,nk(n))]).filter(([,d])=>d<=2).sort((a,b)=>a[1]-b[1]);if(c.length&&(c.length===1||c[0][1]<c[1][1]))return up(c[0][0]);return up(raw);}
 /* ---- citire DD-51 ---- */
 function lines(t,v){if(utilajOf(t)==='MP'){const out=[];for(const r of [9,10]){const rep=up(v['B'+r]);if(!rep)continue;const d=num(v['D'+r]),e=num(v['E'+r]),f=num(v['F'+r]);const buc=e||Math.max(0,d-f);out.push({row:r,reper:rep,buc,rebut:f});}return out;}
- const rep=up(v[(t.dd51&&t.dd51.reper)||'B8']);return rep?[{row:8,reper:rep,buc:num(v.D9),rebut:num(v.D11)}]:[];}
+ const rep=up(v[(t.dd51&&t.dd51.reper)||'B8']);const b=t.dd51&&t.dd51.bune,r=t.dd51&&t.dd51.rebut;return rep?[{row:8,reper:rep,buc:num(b?v[b]:'')||num(v.D9),rebut:num(r?v[r]:'')||num(v.D11)}]:[];}
 function head(t,v){if(utilajOf(t)==='MP'){const pm=clean(v.F5);return {schimb:clean(v.B4)||'1',sef:clean(v.B5),port:pm?(/^\d+$/.test(pm)?pm+' PMF':up(pm)):''};}return {schimb:clean(v.C3)||'1',sef:clean(v.C4),port:''};}
 
 /* ---- sincronizare pe zi ---- */
