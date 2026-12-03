@@ -48,13 +48,13 @@ function autocontrol(t,v){const m=t.mat||{};const row0=Object.keys(t.cells).map(
 
 /* ---- DD-03: blocurile „Raportare probleme” (câte unul pe utilaj) ---- */
 function dd03Blocks(t,v){const c=C();const out=[];let idx=0;for(let r0=1;r0<=t.rows;r0++){if(!/Incalzire SDV/i.test(cellV(t,'B'+r0)))continue;const name=clean(v['A'+r0]);const i=idx++;
-  const row=k=>{for(let r=r0;r<r0+7;r++)if(k.test(cellV(t,'B'+r)))return r;return 0;};const mi=r=>r?clean(v['C'+r]):'';const ob=r=>r?clean(v['D'+r]):'';
+  const row=k=>{for(let r=r0;r<r0+7;r++)if(k.test(cellV(t,'B'+r)))return r;return 0;};const mi=r=>r?clean(v['C'+r]):'';const ob=r=>r?clean(v['D'+r]):'';const hasDep=/^Departament$/i.test(cellV(t,'I19'));const dp=r=>{const x=r&&hasDep?clean(v['I'+r]):'';return /^[-—–]?$/.test(x)?'':x;};
   const rI=row(/Incalzire/i),rP=row(/Pauza/i),rB=row(/pene/i),rR=row(/Reglaj|Schimbare/i),rA=row(/^A[lt]?tele|Altele/i);
   /* tl = ce intră în Forjate (cu minutele standard dacă nu s-a scris nimic); written = doar ce e scris pe DD-03 */
   const tl=defaults(),written=defaults().map(x=>Object.assign(x,{minute:0,rawMinute:''}));
   const set=(k,m,o,d)=>{for(const L of [tl,written]){const x=L.find(e=>e.key===k);x.rawMinute=m;x.minute=num(m);if(o!=null)x.observatii=o;if(d)x.departament=c.canonicalDepartment(d);}};
-  if(mi(rI))set('incalzire',mi(rI));if(mi(rP))set('pauza',mi(rP));if(mi(rR))set('reglaj',mi(rR),ob(rR));
-  const opr=[];if(mi(rB))opr.push([mi(rB),'Bătut pene'+(ob(rB)?' · '+ob(rB):''),'Productie']);if(rA)for(let r=rA;r<rA+3;r++){if(mi(r))opr.push([mi(r),ob(r)||'Altele','Productie']);}
+  if(mi(rI))set('incalzire',mi(rI));if(mi(rP))set('pauza',mi(rP));if(mi(rR))set('reglaj',mi(rR),ob(rR),dp(rR)||null);
+  const opr=[];if(mi(rB))opr.push([mi(rB),'Bătut pene'+(ob(rB)?' · '+ob(rB):''),dp(rB)||'Productie']);if(rA)for(let r=rA;r<rA+3;r++){if(mi(r))opr.push([mi(r),ob(r)||'Altele',dp(r)||'Productie']);}
   opr.slice(0,4).forEach(([m,o,d],k)=>set('oprire'+(k+1),m,o,d));
   out.push({i,name,utilaj:canonUtilaj(name),tl,written,any:written.some(x=>x.minute>0)});}
  return out;}
