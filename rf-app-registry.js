@@ -15,7 +15,7 @@
         {
           type:'group', key:'group-forja', label:'FORJĂ', panelId:'subForja', panelMode:'tabs', sections:[
             { key:'group-forja-rapoarte', buttonKey:'group-forja-rapoarte', label:'RAPOARTE', sectionId:'forjaRapoarte', layout:'subgrid', items:[
-              page('rapoarte-sectie','RAPOARTE SECȚIE MAXIPRESA'), page('rapoarte-sectie-forja','RAPOARTE SECȚIE FORJA'), page('norme-forja','NORME FORJA'), page('raport-forja','Raport forja'), page('numeralkod','NUMERALKOD'), page('intrari-otel','INTRĂRI OȚEL'), page('debitate','DEBITATE'), page('operator-debitare','OPERATOR DEBITARE'), page('forjate','FORJATE'), page('eficienta','EFICIENȚĂ'), page('program-utilaje','PROGRAM UTILAJE')
+              page('rapoarte-sectie','RAPOARTE SECȚIE MAXIPRESA'), page('rapoarte-sectie-forja','RAPOARTE SECȚIE FORJA'), page('norme-forja','NORME FORJA'), page('numeralkod','NUMERALKOD'), page('intrari-otel','INTRĂRI OȚEL'), page('debitate','DEBITATE'), page('operator-debitare','OPERATOR DEBITARE'), page('forjate','FORJATE'), page('eficienta','EFICIENȚĂ'), page('program-utilaje','PROGRAM UTILAJE')
             ]},
             { key:'group-forja-zale', buttonKey:'group-forja-zale', label:'URMĂRIRE ZALE', sectionId:'forjaZale', layout:'zale-columns', leadItems:[
               page('livrari-zale','LIVRĂRI ZALE'), page('centralizator-livrari-zale','CENTRALIZATOR LIVRĂRI'), page('zale-wip','WIP ZALE · QR'), page('registru-ambalare','REGISTRU AMBALARE · PRINT')
