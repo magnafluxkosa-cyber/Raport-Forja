@@ -149,7 +149,7 @@ function formatCompresoareText(list){
 function urmarireUtilajeManualDocKey(year,month){
   return 'urmarire-utilaje:manual:'+year+'-'+String(month).padStart(2,'0');
 }
-async function syncUrmarireUtilajeCompressorsForDate(dmyDate,forjateYearRows){
+async function syncUrmarireUtilajeCompressorsForDate(dmyDate,forjateYearRows,extra){
   const m=String(dmyDate||'').trim().match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
   if(!m)return false;
   const day=Number(m[1]),month=Number(m[2]),year=Number(m[3]);
@@ -174,6 +174,8 @@ async function syncUrmarireUtilajeCompressorsForDate(dmyDate,forjateYearRows){
       if(shiftsByComp.has(id))shiftsByComp.get(id).add(sh);
     });
   });
+  /* bifele din Rapoarte secție (DD-51 Forjă + Maxipresa) pentru ziua respectivă */
+  (Array.isArray(extra)?extra:[]).forEach(x=>{const sh=Number(x&&x.shift)||1;if(x&&shiftsByComp.has(x.id))shiftsByComp.get(x.id).add(sh);});
   ALL_COMPRESOARE_IDS.forEach(id=>{
     const hours=(shiftsByComp.get(id)?.size||0)*8;
     const rowObj=(existingValues[id]&&typeof existingValues[id]==='object')?{...existingValues[id]}:{};
@@ -260,8 +262,9 @@ async function save(client,user,input,ops){await ensure(client,user);const timeL
  return {ok:true,row,program};}
 async function remove(client,user,id){await ensure(client,user);await loadOps();const old=REPORTS.find(r=>r.id===id);const an=old?old.an:null;if(!old)return false;let rows=await loadForjateYear(an);rows=rows.filter(r=>r.id!==id);await saveForjateYear(an,rows);await deleteProblemeForReport(id,an);await deleteProgramUtilajeForReport(old);REPORTS=REPORTS.filter(r=>r.id!==id);await saveOps();try{await syncUrmarireUtilajeCompressorsForDate(old.data,rows);}catch(e){}await recordRaportForjaArchiveChange(old,null,'DELETE','Ștergere raport (Rapoarte secție)');return true;}
 async function idsWithPrefix(client,user,prefix){await ensure(client,user);await loadOps();return REPORTS.filter(r=>String(r.id||'').startsWith(prefix)).map(r=>r.id);}
+async function syncCompresoareZi(client,user,dmyDate,extra){await ensure(client,user);const y=String(dmyDate).slice(-4);const rows=await loadForjateYear(y);return syncUrmarireUtilajeCompressorsForDate(dmyDate,rows,extra);}
 async function saveProbleme(client,user,row,timeLoss){await ensure(client,user);row.an=yearFromDMY(row.data);row.luna=monthNameFromDMY(row.data);await saveProblemeForReport(row,timeLoss);}
 async function deleteProbleme(client,user,id,year){await ensure(client,user);const base=await readProblemeRows([PROBLEME_DOC,'probleme_raportate','Probleme Raportate']);const yr=year?await readProblemeRows([PROBLEME_DOC+':'+year]):[];if(!base.concat(yr).some(r=>String(r.report_id||'')===String(id)))return;await deleteProblemeForReport(id,year);}
 async function helperInfo(client,user,utilaj,reper){await ensure(client,user);return recalc({ciocan:utilaj,reper,buc_realizate:0,rebut:0});}
-root.KADRaportForjaCore={save,remove,saveProbleme,deleteProbleme,helperInfo,idsWithPrefix,DEFAULT_OPERATIUNI,canonicalOperation:v=>canonicalOperation(v),TIME_LOSS_DEFS,COMPRESOARE_MAXIPRESA,COMPRESOARE_SALA,COMPRESOARE_PRELUCRARI,OPRIRI_DEPARTAMENTE,canonicalDepartment:v=>canonicalDepartment(v),norm:v=>norm(v),toNum:v=>toNum(v)};
+root.KADRaportForjaCore={save,remove,syncCompresoareZi,saveProbleme,deleteProbleme,helperInfo,idsWithPrefix,DEFAULT_OPERATIUNI,canonicalOperation:v=>canonicalOperation(v),TIME_LOSS_DEFS,COMPRESOARE_MAXIPRESA,COMPRESOARE_SALA,COMPRESOARE_PRELUCRARI,OPRIRI_DEPARTAMENTE,canonicalDepartment:v=>canonicalDepartment(v),norm:v=>norm(v),toNum:v=>toNum(v)};
 })(typeof window!=='undefined'?window:globalThis);
