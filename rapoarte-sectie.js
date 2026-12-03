@@ -185,6 +185,10 @@ function dd51Plan(){const cfg=dd51Cfg();if(!cfg||!planRows)return;const d=$('dat
  const row=planRows.find(r=>r&&r.data===iso);const rep=String(row?.slots?.[cfg.slot]?.reper||'').trim();const a=cfg.reper;
  if(cfg.clear&&!rep){const auto=changes.__auto||{};if(!(a in changes)||auto[a]===changes[a]){changes[a]='';auto[a]='';changes.__auto=auto;}return;}
  const pl=Number(row?.slots?.[cfg.slot]?.planificat)||0;setAuto(cfg.plan?{[a]:rep,[cfg.plan]:pl>0?pl:''}:{[a]:rep});}
+/* DD-03 Forjă: în fiecare bloc „Raportare probleme” se scrie singur utilajul (ciocanele care lucrează în zi, în ordine), ca problemele să ajungă la utilajul corect */
+function dd03Utilaje(){if(GROUP!=='forja'||!t||t.id!=='DD-03')return;const hs=dayItems().filter(x=>/^DD-51/.test(x.id)).map(x=>x.label.replace(/^DD-51\s*·\s*/,''));let i=0;const want={};
+ for(let r=1;r<=t.rows;r++){if(!/Incalzire SDV/i.test(String(t.cells['B'+r]?.v||'')))continue;const a='A'+r;want[a]=hs[i++]||'';}
+ const auto=changes.__auto||{};for(const [a,x] of Object.entries(want)){if(!(a in changes)||auto[a]===changes[a]){changes[a]=x;auto[a]=x;}}changes.__auto=auto;}
 function dd51Repere(){const set=new Set();for(const r of planRows||[])for(const v of Object.values(r?.slots||{}))if(v?.reper)set.add(String(v.reper).trim());for(const r of forjRows||[])if(r.reper)set.add(String(r.reper).trim());return [...set].filter(Boolean).sort();}
 function syncDd51(){if(!t||!t.dd51mat)return;if(!sclRows){loadScl();return;}if(!forjRows)loadForjate();
  const rep=String(changes[t.dd51mat.reper]??t.cells?.[t.dd51mat.reper]?.v??'').trim();const u=DD51_U[t.id]||'';
@@ -246,7 +250,7 @@ function cloneSheet(box){render();const c=$('paper').cloneNode(true);c.removeAtt
 function doPrint(){document.body.classList.add('printAll');const off=()=>{document.body.classList.remove('printAll');root.removeEventListener('afterprint',off);};root.addEventListener('afterprint',off);root.print();setTimeout(off,60000);}
 async function printDay(){const ids=dayIds(),back=t.id;const box=printBox();for(const id of ids){await switchTo(id);cloneSheet(box);}await switchTo(back);doPrint();}
 
-function render(){cellEls={};editingAddr=null;syncLineUI();syncMat();dd51Plan();applyDayComp();try{renderDayBar();}catch(e){console.warn('dayBar',e);}
+function render(){cellEls={};editingAddr=null;syncLineUI();syncMat();dd51Plan();dd03Utilaje();applyDayComp();try{renderDayBar();}catch(e){console.warn('dayBar',e);}
  const data=current();if(t.id==='DD-51'){const pa=String(t.cells.C53&&t.cells.C53.v||'').includes('URMĂTOAREA')?'C54':'C52';if(!(pa in changes)){const a=nextMpReper($('date').value);if(a)data[pa]=a;}}if(t.id==='DD-03'&&GROUP==='forja')dd03Fill(data);const width=t.widths.reduce((s,w)=>s+w*7+5,0),height=t.heights.reduce((s,h)=>s+h*4/3,0),scale=Math.min(724/width,1052/height),printScale=Math.min(718/width,1044/height);
  $('sheet').replaceChildren();$('sheet').style.width=width+'px';$('sheet').style.left=(18+Math.max(0,(724-width*scale)/2))+'px';$('sheet').style.zoom=scale;$('paper').style.height=(height*scale+36)+'px';$('paper').style.setProperty('--print-scale',printScale);$('sheet').style.setProperty('--print-left',Math.max(0,(718-width*printScale)/2)+'px');
  const table=document.createElement('table');table.className='report';table.style.width=width+'px';const cg=document.createElement('colgroup');t.widths.forEach(w=>{const c=document.createElement('col');c.style.width=(w*7+5)+'px';cg.append(c);});table.append(cg);
