@@ -78,6 +78,12 @@ function defaults(){const c=C();return c.TIME_LOSS_DEFS.map(d=>({key:d.key,title
 
 /* fișa de autocontrol a reperului: „AT-355” ↔ „AT35501A”, „6I-8077” ↔ „FC-6I-8077”, „417-3595/96” ↔ „417-3595” */
 function acMatch(at,reper){const rk=nk(String(reper).split('/')[0]);if(rk.length<4)return false;return [acReper(at),String(at.id||'').replace(/^FC-(FC-)?/i,'')].map(nk).some(ar=>{if(ar.length<4)return false;const n=Math.min(rk.length,ar.length);return n>=5&&rk.slice(0,n)===ar.slice(0,n);});}
+/* numele din Pontaj Forja (Forja + Maxipresa): „gyerfi eugen” → „GYORFI EUGEN” */
+async function pontajNames(){try{const r=await api.sb().from('rf_documents').select('content').eq('doc_key','pontaj-forja').maybeSingle();const ops=(r.data&&r.data.content&&r.data.content.operators)||[];return ops.map(o=>clean(o&&o.name)).filter(Boolean);}catch(e){return [];}}
+function lev(a,b){const m=a.length,n=b.length;if(Math.abs(m-n)>2)return 9;let p=Array.from({length:n+1},(_,j)=>j);for(let i=1;i<=m;i++){const c=[i];for(let j=1;j<=n;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=c;}return p[n];}
+function canonName(x,names){const raw=clean(x);if(!raw||!names||!names.length)return up(raw);const k=nk(raw);const ex=names.find(n=>nk(n)===k);if(ex)return up(ex);
+ const words=up(raw).normalize('NFD').replace(/[\u0300-\u036f]/g,'').split(/\s+/).sort().join(' ');const wx=names.find(n=>up(n).normalize('NFD').replace(/[\u0300-\u036f]/g,'').split(/\s+/).sort().join(' ')===words);if(wx)return up(wx);
+ const c=names.map(n=>[n,lev(k,nk(n))]).filter(([,d])=>d<=2).sort((a,b)=>a[1]-b[1]);if(c.length&&(c.length===1||c[0][1]<c[1][1]))return up(c[0][0]);return up(raw);}
 /* ---- citire DD-51 ---- */
 function lines(t,v){if(utilajOf(t)==='MP'){const out=[];for(const r of [9,10]){const rep=up(v['B'+r]);if(!rep)continue;const d=num(v['D'+r]),e=num(v['E'+r]),f=num(v['F'+r]);const buc=e||Math.max(0,d-f);out.push({row:r,reper:rep,buc,rebut:f});}return out;}
  const rep=up(v[(t.dd51&&t.dd51.reper)||'B8']);return rep?[{row:8,reper:rep,buc:num(v.D9),rebut:num(v.D11)}]:[];}
@@ -97,7 +103,7 @@ async function syncDate(date,onStep){if(!C()||!date)return null;const {docs,day}
  const blocks=[],seenU=new Set();[...d03].sort((a,b)=>String(b.updated_at||'').localeCompare(String(a.updated_at||''))).forEach(x=>dd03Blocks(x.content.templateSnapshot,V(x)).forEach(B=>{B.doc=x;if(B.utilaj&&seenU.has(B.utilaj))B.dup=true;else if(B.utilaj)seenU.add(B.utilaj);blocks.push(B);}));
  /* reper pe utilaj din DD-51 (pentru problemele unui utilaj fără producție) */
  const repOf={};dd.forEach(d=>{const t=d.content.templateSnapshot;const l=lines(t,V(d));if(l[0])repOf[utilajOf(t)]=l[0].reper;});
- const res={ok:[],bad:[],skip:[],prob:[]};
+ const res={ok:[],bad:[],skip:[],prob:[]};const names=await pontajNames();
  for(const d of dd){const t=d.content.templateSnapshot,v=V(d),u=utilajOf(t);const H=head(t,v);const ls=lines(t,v).filter(l=>l.buc>0);const all=lines(t,v);
   if(!ls.length){res.skip.push(u+(all[0]?' · '+all[0].reper:'')+' (fără reper sau fără bucăți bune)');}
   const totBuc=ls.reduce((a,l)=>a+l.buc,0)||1;const tm=team(t,v);const keepIds=new Set();
@@ -108,7 +114,9 @@ async function syncDate(date,onStep){if(!C()||!date)return null;const {docs,day}
    const A=own?autocontrol(own.content.templateSnapshot,V(own)):{marcaj:'',codcat:'',matrita_sup:'',inaltime_sup:0,matrita_inf:'',inaltime_inf:0,fisa:null};
    /* minutele din DD-03 merg pe primul reper al utilajului; la al doilea reper doar 0 (să nu se dubleze) */
    let tl=defaults(),tlFrom=false,blk=null;if(k===0){for(const B of blocks){if(!B.used&&!B.dup&&B.utilaj===u){blk=B;tl=B.tl;tlFrom=true;break;}}}else{tl=zeroTl();tlFrom=true;}
-   const share=ls.length>1?ln.buc/totBuc:1;const ops=[...(H.sef?[{post:'Sef echipa',slot:1,name:H.sef,hours:''}]:[]),...tm.map(o=>({...o,hours:Math.round(o.hours*share*100)/100}))];
+   const share=ls.length>1?ln.buc/totBuc:1;let sef=H.sef;if(!sef&&own){const av=V(own);sef=clean(av.C20)||clean(String(av.A47||'').split(':').slice(1).join(':'));}
+   /* ca în RAPORT FORJĂ: șeful de echipă primul, cu 8 ore; numele scrise greșit se aliniază la Pontaj */
+   const ops=[...(sef?[{post:'Sef echipa',slot:1,name:canonName(sef,names),hours:8}]:[]),...tm.map(o=>({...o,name:canonName(o.name,names),hours:Math.round(o.hours*share*100)/100}))];
    const input={id,created_at:new Date().toISOString(),data:dmy(date),schimb:H.schimb,ciocan:u,reper,diametru:'',calitate:'',marcaj:A.marcaj,cod_cat_dk:A.codcat||'',cod_cat_marc:'',matrita_sup:A.matrita_sup,inaltime_sup:A.inaltime_sup,matrita_inf:A.matrita_inf,inaltime_inf:A.inaltime_inf,portmatrita:H.port,total_ore_lucrate:Math.round(8*share*100)/100,buc_realizate:ln.buc,rebut:ln.rebut,compresoare:compresoare(t,v,day),time_loss:tl,mp_dd51:checklist(t,v),source:'rapoarte-sectie',rs_doc:d.doc_key,rs_autocontrol:own?own.doc_key:''};
    if(A.fisa)input.mp_autocontrol=A.fisa;
    try{const r=await c.save(sb,user,input,ops);if((r.ok||r.dup)&&blk){blk.used=true;}if(r.ok)res.ok.push(u+' · '+reper+(own?'':' (fără fișă de autocontrol)')+(tlFrom?'':' (minute standard 45+30)'));else res.bad.push('NU a trecut în Forjate '+u+' · '+reper+': '+(r.dup?r.miss.join(''):'lipsește '+r.miss.join(', ')));}catch(e){res.bad.push(u+' · '+reper+': eroare '+(e.message||e));}}
