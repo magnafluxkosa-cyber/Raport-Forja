@@ -242,7 +242,9 @@ function renderDayBar(){let bar=$('dayBar');if(!bar){bar=document.createElement(
  if(canWrite()){const sv=document.createElement('button');sv.className='act';sv.textContent='Salvează toate '+ids.length;sv.onclick=action(saveDay);bar.append(sv);}
  if(perms.can_export){const pr=document.createElement('button');pr.className='act';pr.textContent='Imprimă toate '+ids.length;pr.onclick=action(printDay);bar.append(pr);}}
 let inDay=false;
-async function toForjate(date){message('Raport salvat în cloud. Îl trec în Forjate…');try{const r=await root.RSRF.syncDate(date);message('Raport salvat în cloud. '+root.RSRF.report(r));return r;}catch(e){message('Raport salvat în cloud, dar nu a trecut în Forjate: '+(e.message||e));}}
+/* trecerea în Forjate / Bonus lunar / Probleme raportate durează câteva secunde pe utilaj: nu lăsăm pagina închisă la jumătate */
+let syncing=0;root.addEventListener('beforeunload',e=>{if(syncing){e.preventDefault();e.returnValue='Se trec rapoartele în Forjate. Așteaptă să termine.';return e.returnValue;}});
+async function toForjate(date){syncing++;message('Raport salvat în cloud. Se trece în Forjate, Bonus lunar și Probleme raportate… NU închide pagina.');try{const r=await root.RSRF.syncDate(date,x=>message('Se trece în Forjate, Bonus lunar și Probleme raportate: '+x+'… NU închide pagina.'));message('Raport salvat în cloud. '+root.RSRF.report(r));return r;}catch(e){message('Raport salvat în cloud, dar nu a trecut în Forjate: '+(e.message||e));}finally{syncing--;}}
 async function saveDay(){const items=dayItems(),back=t.id;inDay=true;try{for(const {id} of items){await switchTo(id);await save();}}finally{inDay=false;}await switchTo(back);const msg='Raportul zilei salvat ('+items.length+' foi): '+items.map(x=>x.label).join(' + ')+'.';message(msg);if(root.RSRF){const r=await toForjate($('date').value);if(r)message(msg+' '+root.RSRF.report(r));}}
 function printBox(){let box=$('printAll');if(!box){box=document.createElement('div');box.id='printAll';}document.body.append(box);box.replaceChildren();return box;}
 /* copie a foii curente, centrată pe A4 (190 × 276 mm utili) */

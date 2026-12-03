@@ -252,10 +252,11 @@ async function save(client,user,input,ops){await ensure(client,user);const timeL
  if(old)await deleteProgramUtilajeForReport(old);
  const y=row.an;let rows=await loadForjateYear(y);const ix=rows.findIndex(r=>r.id===row.id);if(ix>=0)rows[ix]=row;else rows.push(row);
  const savedReport={...row,operatori:ops,saved_at:nowIso()};const rix=REPORTS.findIndex(r=>r.id===row.id);if(rix>=0)REPORTS[rix]=savedReport;else REPORTS.push(savedReport);
- await saveForjateYear(y,rows);await saveProblemeForReport(row,timeLoss);
+ /* ordinea contează: Forjate + operatorii (Bonus lunar) se scriu primii, apoi restul */
+ await saveForjateYear(y,rows);await saveOps();await saveProblemeForReport(row,timeLoss);
  try{if(old&&old.data&&old.data!==row.data){const oy=(String(old.an)===String(y))?rows:await loadForjateYear(old.an);await syncUrmarireUtilajeCompressorsForDate(old.data,oy);}await syncUrmarireUtilajeCompressorsForDate(row.data,rows);}catch(ce){console.warn('Urmărire utilaje compresoare',ce);}
  let program=true;try{await syncProgramUtilajeFromReport(row);}catch(pe){program=false;console.warn('Program utilaje',pe);}
- await saveOps();await recordRaportForjaArchiveChange(old,savedReport,old?'UPDATE':'CREATE',old?'Corectare raport (Rapoarte secție)':'Salvare raport (Rapoarte secție)');
+ await recordRaportForjaArchiveChange(old,savedReport,old?'UPDATE':'CREATE',old?'Corectare raport (Rapoarte secție)':'Salvare raport (Rapoarte secție)');
  return {ok:true,row,program};}
 async function remove(client,user,id){await ensure(client,user);await loadOps();const old=REPORTS.find(r=>r.id===id);const an=old?old.an:null;if(!old)return false;let rows=await loadForjateYear(an);rows=rows.filter(r=>r.id!==id);await saveForjateYear(an,rows);await deleteProblemeForReport(id,an);await deleteProgramUtilajeForReport(old);REPORTS=REPORTS.filter(r=>r.id!==id);await saveOps();try{await syncUrmarireUtilajeCompressorsForDate(old.data,rows);}catch(e){}await recordRaportForjaArchiveChange(old,null,'DELETE','Ștergere raport (Rapoarte secție)');return true;}
 async function idsWithPrefix(client,user,prefix){await ensure(client,user);await loadOps();return REPORTS.filter(r=>String(r.id||'').startsWith(prefix)).map(r=>r.id);}
