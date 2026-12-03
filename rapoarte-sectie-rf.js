@@ -84,7 +84,7 @@ function lines(t,v){if(utilajOf(t)==='MP'){const out=[];for(const r of [9,10]){c
 function head(t,v){if(utilajOf(t)==='MP'){const pm=clean(v.F5);return {schimb:clean(v.B4)||'1',sef:clean(v.B5),port:pm?(/^\d+$/.test(pm)?pm+' PMF':up(pm)):''};}return {schimb:clean(v.C3)||'1',sef:clean(v.C4),port:''};}
 
 /* ---- sincronizare pe zi ---- */
-async function loadDay(date){const sb=api.sb();const {data,error}=await sb.from('rf_documents').select('doc_key,content').like('doc_key','rapoarte-sectie:'+GRP()+':'+date+':%');if(error)throw error;
+async function loadDay(date){const sb=api.sb();const {data,error}=await sb.from('rf_documents').select('doc_key,content,updated_at').like('doc_key','rapoarte-sectie:'+GRP()+':'+date+':%');if(error)throw error;
  const docs=(data||[]).filter(d=>d.content&&d.content.templateSnapshot&&!/:draft:/.test(d.doc_key));
  let day=null;try{const r=await sb.from('rf_documents').select('content').eq('doc_key','rapoarte-sectie-compresoare:'+GRP()+':'+date).maybeSingle();day=r.data&&r.data.content&&r.data.content.checks||null;}catch(e){}
  return {docs,day};}
@@ -93,7 +93,8 @@ const zeroTl=()=>defaults().map(x=>Object.assign(x,{minute:0,rawMinute:x.require
 async function syncDate(date,onStep){if(!C()||!date)return null;const {docs,day}=await loadDay(date);const c=C(),sb=api.sb(),user=api.user();
  const V=d=>api.valuesOf(d.content.templateSnapshot,d.content.changes||{},d.content.date||date);
  const dd=docs.filter(d=>isDd51(d.content.templateSnapshot)),ac=docs.filter(d=>isAuto(d.content.templateSnapshot)),d03=docs.filter(d=>d.content.templateSnapshot.id==='DD-03');
- const blocks=[];d03.forEach(x=>dd03Blocks(x.content.templateSnapshot,V(x)).forEach(B=>{B.doc=x;blocks.push(B);}));
+ /* dacă pentru același utilaj există mai multe DD-03 în zi, contează doar cel mai nou (celelalte sunt dubluri) */
+ const blocks=[],seenU=new Set();[...d03].sort((a,b)=>String(b.updated_at||'').localeCompare(String(a.updated_at||''))).forEach(x=>dd03Blocks(x.content.templateSnapshot,V(x)).forEach(B=>{B.doc=x;if(B.utilaj&&seenU.has(B.utilaj))B.dup=true;else if(B.utilaj)seenU.add(B.utilaj);blocks.push(B);}));
  /* reper pe utilaj din DD-51 (pentru problemele unui utilaj fără producție) */
  const repOf={};dd.forEach(d=>{const t=d.content.templateSnapshot;const l=lines(t,V(d));if(l[0])repOf[utilajOf(t)]=l[0].reper;});
  const res={ok:[],bad:[],skip:[],prob:[]};
@@ -106,7 +107,7 @@ async function syncDate(date,onStep){if(!C()||!date)return null;const {docs,day}
    const own=cand.find(a=>canonUtilaj((a.content.changes||{}).__ciocan)===u)||cand.find(a=>!(a.content.changes||{}).__ciocan)||cand[0];
    const A=own?autocontrol(own.content.templateSnapshot,V(own)):{marcaj:'',codcat:'',matrita_sup:'',inaltime_sup:0,matrita_inf:'',inaltime_inf:0,fisa:null};
    /* minutele din DD-03 merg pe primul reper al utilajului; la al doilea reper doar 0 (să nu se dubleze) */
-   let tl=defaults(),tlFrom=false,blk=null;if(k===0){for(const B of blocks){if(!B.used&&B.utilaj===u){blk=B;tl=B.tl;tlFrom=true;break;}}}else{tl=zeroTl();tlFrom=true;}
+   let tl=defaults(),tlFrom=false,blk=null;if(k===0){for(const B of blocks){if(!B.used&&!B.dup&&B.utilaj===u){blk=B;tl=B.tl;tlFrom=true;break;}}}else{tl=zeroTl();tlFrom=true;}
    const share=ls.length>1?ln.buc/totBuc:1;const ops=[...(H.sef?[{post:'Sef echipa',slot:1,name:H.sef,hours:''}]:[]),...tm.map(o=>({...o,hours:Math.round(o.hours*share*100)/100}))];
    const input={id,created_at:new Date().toISOString(),data:dmy(date),schimb:H.schimb,ciocan:u,reper,diametru:'',calitate:'',marcaj:A.marcaj,cod_cat_dk:A.codcat||'',cod_cat_marc:'',matrita_sup:A.matrita_sup,inaltime_sup:A.inaltime_sup,matrita_inf:A.matrita_inf,inaltime_inf:A.inaltime_inf,portmatrita:H.port,total_ore_lucrate:Math.round(8*share*100)/100,buc_realizate:ln.buc,rebut:ln.rebut,compresoare:compresoare(t,v,day),time_loss:tl,mp_dd51:checklist(t,v),source:'rapoarte-sectie',rs_doc:d.doc_key,rs_autocontrol:own?own.doc_key:''};
    if(A.fisa)input.mp_autocontrol=A.fisa;
@@ -115,12 +116,12 @@ async function syncDate(date,onStep){if(!C()||!date)return null;const {docs,day}
   if(u==='MP'){for(const r of [9,10]){const id=idOf(d.doc_key,r);if(!keepIds.has(id)){try{await c.remove(sb,user,id);}catch(e){}}}}}
  /* DD-03: problemele utilajelor care NU au intrat în Forjate (fără producție / raport incomplet) merg direct în Probleme raportate */
  for(const B of blocks){const pid=dd03Id(B.doc.doc_key,B.i);const an=date.slice(0,4);
-  try{if(B.used||!B.any||!B.utilaj){await c.deleteProbleme(sb,user,pid,an);if(B.any&&!B.utilaj&&B.name)res.bad.push('DD-03: nu recunosc utilajul „'+B.name+'”');else if(B.any&&!B.name)res.bad.push('DD-03: scrie utilajul în blocul '+(B.i+1)+' ca problemele să ajungă la Probleme raportate');continue;}
+  try{if(B.used||B.dup||!B.any||!B.utilaj){await c.deleteProbleme(sb,user,pid,an);if(B.dup&&B.any)res.dup=(res.dup||0)+1;if(B.any&&!B.utilaj&&B.name)res.bad.push('DD-03: nu recunosc utilajul „'+B.name+'”');else if(B.any&&!B.name)res.bad.push('DD-03: scrie utilajul în blocul '+(B.i+1)+' ca problemele să ajungă la Probleme raportate');continue;}
    await c.saveProbleme(sb,user,{id:pid,data:dmy(date),schimb:'1',ciocan:B.utilaj,reper:repOf[B.utilaj]||''},B.written);res.prob.push(B.utilaj);}catch(e){res.bad.push('DD-03 '+B.utilaj+': '+(e.message||e));}}
  return res;}
 const dd03Id=(docKey,i)=>'rs-dd03-'+String(docKey).split(':').pop()+'-'+i;
 async function removeDoc(docKey,content){if(!C()||!content)return;if(content.templateSnapshot&&content.templateSnapshot.id==='DD-03'){for(let i=0;i<6;i++){try{await C().deleteProbleme(api.sb(),api.user(),dd03Id(docKey,i),String(content.date||'').slice(0,4));}catch(e){}}return;}if(!isDd51(content.templateSnapshot))return;const ids=utilajOf(content.templateSnapshot)==='MP'?[idOf(docKey,9),idOf(docKey,10)]:[idOf(docKey,0)];for(const id of ids){try{await C().remove(api.sb(),api.user(),id);}catch(e){console.warn(e);}}}
-function report(res){if(!res)return '';let m='';if(res.ok.length)m+='În Forjate și Bonus lunar: '+res.ok.join('; ')+'. ';if(res.prob&&res.prob.length)m+='Probleme raportate din DD-03 (fără rând în Forjate): '+res.prob.join(', ')+'. ';if(res.bad.length)m+='Atenție — '+res.bad.join(' | ')+'. ';if(res.skip.length&&!res.ok.length&&!res.bad.length&&!(res.prob&&res.prob.length))m+='Nimic de trecut în Forjate încă: '+res.skip.join('; ')+'.';return m;}
+function report(res){if(!res)return '';let m='';if(res.ok.length)m+='În Forjate și Bonus lunar: '+res.ok.join('; ')+'. ';if(res.dup)m+='DD-03 dublat în aceeași zi: am luat doar cel mai nou. ';if(res.prob&&res.prob.length)m+='Probleme raportate din DD-03 (fără rând în Forjate): '+res.prob.join(', ')+'. ';if(res.bad.length)m+='Atenție — '+res.bad.join(' | ')+'. ';if(res.skip.length&&!res.ok.length&&!res.bad.length&&!(res.prob&&res.prob.length))m+='Nimic de trecut în Forjate încă: '+res.skip.join('; ')+'.';return m;}
 
 root.RSRF={_t:{lines,head,team,checklist,autocontrol,dd03Blocks,canonUtilaj,compresoare},attach(a){api=a;},isTarget,syncDate,removeDoc,report};
 })(window);
