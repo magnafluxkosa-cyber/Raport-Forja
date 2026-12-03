@@ -90,7 +90,7 @@ async function loadDay(date){const sb=api.sb();const {data,error}=await sb.from(
  return {docs,day};}
 const idOf=(docKey,k)=>'rs-'+String(docKey).split(':').pop()+(k?'-'+k:'');
 const zeroTl=()=>defaults().map(x=>Object.assign(x,{minute:0,rawMinute:x.required?'0':''}));
-async function syncDate(date){if(!C()||!date)return null;const {docs,day}=await loadDay(date);const c=C(),sb=api.sb(),user=api.user();
+async function syncDate(date,onStep){if(!C()||!date)return null;const {docs,day}=await loadDay(date);const c=C(),sb=api.sb(),user=api.user();
  const V=d=>api.valuesOf(d.content.templateSnapshot,d.content.changes||{},d.content.date||date);
  const dd=docs.filter(d=>isDd51(d.content.templateSnapshot)),ac=docs.filter(d=>isAuto(d.content.templateSnapshot)),d03=docs.filter(d=>d.content.templateSnapshot.id==='DD-03');
  const blocks=[];d03.forEach(x=>dd03Blocks(x.content.templateSnapshot,V(x)).forEach(B=>{B.doc=x;blocks.push(B);}));
@@ -100,7 +100,7 @@ async function syncDate(date){if(!C()||!date)return null;const {docs,day}=await 
  for(const d of dd){const t=d.content.templateSnapshot,v=V(d),u=utilajOf(t);const H=head(t,v);const ls=lines(t,v).filter(l=>l.buc>0);const all=lines(t,v);
   if(!ls.length){res.skip.push(u+(all[0]?' · '+all[0].reper:'')+' (fără reper sau fără bucăți bune)');}
   const totBuc=ls.reduce((a,l)=>a+l.buc,0)||1;const tm=team(t,v);const keepIds=new Set();
-  for(let k=0;k<ls.length;k++){const ln=ls[k],reper=ln.reper;const id=idOf(d.doc_key,u==='MP'?ln.row:0);keepIds.add(id);
+  for(let k=0;k<ls.length;k++){const ln=ls[k],reper=ln.reper;if(onStep)onStep(u+' · '+reper);const id=idOf(d.doc_key,u==='MP'?ln.row:0);keepIds.add(id);
    /* fișa de autocontrol: legată de ciocan (__ciocan) sau, altfel, după reper */
    const cand=ac.filter(a=>acMatch(a.content.templateSnapshot,reper));
    const own=cand.find(a=>canonUtilaj((a.content.changes||{}).__ciocan)===u)||cand.find(a=>!(a.content.changes||{}).__ciocan)||cand[0];
@@ -120,7 +120,7 @@ async function syncDate(date){if(!C()||!date)return null;const {docs,day}=await 
  return res;}
 const dd03Id=(docKey,i)=>'rs-dd03-'+String(docKey).split(':').pop()+'-'+i;
 async function removeDoc(docKey,content){if(!C()||!content)return;if(content.templateSnapshot&&content.templateSnapshot.id==='DD-03'){for(let i=0;i<6;i++){try{await C().deleteProbleme(api.sb(),api.user(),dd03Id(docKey,i),String(content.date||'').slice(0,4));}catch(e){}}return;}if(!isDd51(content.templateSnapshot))return;const ids=utilajOf(content.templateSnapshot)==='MP'?[idOf(docKey,9),idOf(docKey,10)]:[idOf(docKey,0)];for(const id of ids){try{await C().remove(api.sb(),api.user(),id);}catch(e){console.warn(e);}}}
-function report(res){if(!res)return '';let m='';if(res.ok.length)m+='În Forjate: '+res.ok.join('; ')+'. ';if(res.prob&&res.prob.length)m+='Probleme raportate din DD-03 (fără rând în Forjate): '+res.prob.join(', ')+'. ';if(res.bad.length)m+='Atenție — '+res.bad.join(' | ')+'. ';if(res.skip.length&&!res.ok.length&&!res.bad.length&&!(res.prob&&res.prob.length))m+='Nimic de trecut în Forjate încă: '+res.skip.join('; ')+'.';return m;}
+function report(res){if(!res)return '';let m='';if(res.ok.length)m+='În Forjate și Bonus lunar: '+res.ok.join('; ')+'. ';if(res.prob&&res.prob.length)m+='Probleme raportate din DD-03 (fără rând în Forjate): '+res.prob.join(', ')+'. ';if(res.bad.length)m+='Atenție — '+res.bad.join(' | ')+'. ';if(res.skip.length&&!res.ok.length&&!res.bad.length&&!(res.prob&&res.prob.length))m+='Nimic de trecut în Forjate încă: '+res.skip.join('; ')+'.';return m;}
 
 root.RSRF={_t:{lines,head,team,checklist,autocontrol,dd03Blocks,canonUtilaj,compresoare},attach(a){api=a;},isTarget,syncDate,removeDoc,report};
 })(window);
