@@ -159,9 +159,15 @@ function buildMonth(prev,ex,luna,keep){
  return {luna,status:'lucru',sursa:'Stoc rămas teoretic '+lunaTxt(luna)+' + stoc real din predarea '+lunaTxt(prev.luna),stoc:rows,
   zaleTpl:(prev.zaleTpl||prev.zale).map((z,i,a)=>{const o={_r:z._r,B:z.B,C:z.C};if(z.B&&a[i+1]&&a[i+1].C&&String(a[i+1].C).toUpperCase()!=='TOTAL'){const x=String(z.C),y=String(a[i+1].C);o._lab=x.slice(0,-2)===y.slice(0,-2)?x+'/'+y.slice(-2):z.B;}if(String(z.E||'').toUpperCase()==='TOTAL')o.E='TOTAL';return o;}),comTpl:(prev.comTpl||prev.comenzi).map(c=>{const o={_r:c._r,f:c.f||{}};['A','B','H'].forEach(k=>{if(c[k]!=null)o[k]=c[k];});if(!c.f||!Object.keys(c.f).length){['C','E','F','G'].forEach(k=>{if(c[k]!=null)o[k]=c[k];});}return o;}),
   startNr:nextNumbers(prev.comenzi),inventar:prev.inventar,generat:new Date().toISOString(),generat_de:USER};}
+/* la încărcare: stocul real salvat diferit de cel teoretic e o corectură de-a ta și rămâne exact cum l-ai scris */
+function markEdited(doc){const rows=doc.stoc||[];const keep=rows.map(r=>({H:r.H,O:r.O,AA:r.AA}));
+ rows.forEach(r=>{r._eH=r._eO=r._eAA=1;});recalcStoc(rows);
+ rows.forEach((r,i)=>{const k=keep[i];[['H','G'],['O','N'],['AA','Z']].forEach(([re,th])=>{if(k[re]===undefined){delete r['_e'+re];return;}r[re]=k[re];if(Math.abs(num(k[re])-num(r[th]))>1e-9)r['_e'+re]=1;else delete r['_e'+re];});});}
 function derive(doc){if(doc.status==='blocat')return;recalcStoc(doc.stoc);
- const zh=new Map((doc.zale||[]).map(z=>[z._r,z.H]));doc.zale=calcZale(doc.stoc,doc.zaleTpl.map(t=>Object.assign({},t,{H:zh.get(t._r)??0})));
- const cm=new Map((doc.comenzi||[]).map(c=>[c._r,c.M]));doc.comenzi=calcComenzi(doc.stoc,doc.comTpl.map(t=>Object.assign({},t,{M:cm.get(t._r)})),doc.inventar||[],doc.startNr||[]);}
+ const zh=new Map((doc.zale||[]).map(z=>[z._r,z.H]));const zt=doc.zaleTpl||(doc.zale||[]).map(z=>{const o={_r:z._r,B:z.B,C:z.C};if(String(z.E||'').toUpperCase()==='TOTAL')o.E='TOTAL';return o;});
+ doc.zale=calcZale(doc.stoc,zt.map(t=>Object.assign({},t,{H:zh.get(t._r)??0})));
+ /* predarea importată din Excel își păstrează Comenzile închise (numerele de comandă) cum au fost predate */
+ if(doc.comTpl){const cm=new Map((doc.comenzi||[]).map(c=>[c._r,c.M]));doc.comenzi=calcComenzi(doc.stoc,doc.comTpl.map(t=>Object.assign({},t,{M:cm.get(t._r)})),doc.inventar||[],doc.startNr||[]);}}
 /* stocul inițial al lunii = stocul real predat luna trecută (legătură vie cât timp luna nu e blocată) */
 function linkInitial(doc,prev){if(!prev||doc.status==='blocat')return;const P=new Map(prev.stoc.map((r,i)=>[r._id||('r'+i),r]));
  doc.stoc.forEach(r=>{const p=P.get(r._id);if(!p)return;if(isMat(r))r.D=num(p.H);if(isDeb(r))r.K=num(p.O);if(isFor(r)){r.R=num(p.AA);r.X=num(p.Y);}});
@@ -231,7 +237,7 @@ function render(){if(!DOC){$('out').innerHTML='<p style="padding:14px">Nicio pre
 async function openLuna(k){if(DIRTY&&!confirm('Ai modificări nesalvate. Le pierzi?')){$('luna').value=DOC.luna;return;}
  msg('Se încarcă…');DOC=await getDoc('predari-forja:'+k);PREV=IDX.luni.includes(prevLuna(k))?await getDoc('predari-forja:'+prevLuna(k)):null;DIRTY=false;
  if(!DOC){msg('Predarea '+lunaTxt(k)+' nu există.','bad');render();return;}
- linkInitial(DOC,PREV);derive(DOC);render();msg('');}
+ if(DOC.status!=='blocat')markEdited(DOC);linkInitial(DOC,PREV);derive(DOC);render();msg('');}
 async function saveDoc(silent){const d=Object.assign({},DOC,{updated_at:new Date().toISOString(),updated_by:USER});d.stoc=d.stoc.map(r=>{const o=Object.assign({},r);delete o._i;return o;});
  await putDoc('predari-forja:'+DOC.luna,d);if(!IDX.luni.includes(DOC.luna)){IDX.luni.push(DOC.luna);IDX.luni.sort();await putDoc('predari-forja:index',{luni:IDX.luni,updated_at:new Date().toISOString()});fillLuni();}
  DIRTY=false;if(!silent)msg('Salvat '+new Date().toLocaleTimeString('ro-RO',{hour:'2-digit',minute:'2-digit'}),'ok');}
@@ -274,7 +280,7 @@ async function boot(){try{
   if(t.dataset.c){const r=DOC.stoc[+t.dataset.i];const c=t.dataset.c;const v=num(t.value);const th=c==='H'?r.G:c==='O'?r.N:r.Z;r[c]=v;if(Math.abs(v-th)>1e-9)r['_e'+c]=1;else delete r['_e'+c];}
   else if(t.dataset.z!=null){const z=DOC.zale[+t.dataset.z];z.H=num(t.value);}
   else if(t.dataset.m!=null){DOC.comenzi[+t.dataset.m].M=t.value.trim();}
-  DIRTY=true;derive(DOC);render();msg('Modificări nesalvate.');});
+  DIRTY=true;derive(DOC);render();msg('Se salvează…');clearTimeout(window.__ps);window.__ps=setTimeout(()=>saveDoc().catch(e=>msg('Nu s-a salvat: '+(e.message||e),'bad')),800);});
  $('save').onclick=()=>saveDoc().catch(e=>msg('Nu s-a salvat: '+(e.message||e),'bad'));
  $('gen').onclick=()=>generate(false);$('regen').onclick=()=>{if(confirm('Reiei mișcările lunii din Stoc rămas teoretic? Stocul real corectat de mână rămâne.'))generate(true);};
  $('lock').onclick=async()=>{const L=DOC.status==='blocat';if(!confirm(L?'Deblochezi predarea '+lunaTxt(DOC.luna)+'? Valorile vor putea fi modificate.':'Blochezi predarea '+lunaTxt(DOC.luna)+'? Valorile rămân fixe.'))return;
