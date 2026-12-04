@@ -1,6 +1,6 @@
 /* Generare automată inventar (oțel / debitat / forjat) din stocul real al unei predări din Predări Forjă.
-   Inventarul datat 01.(luna+1) = stocul real predat pe luna respectivă, deci devine stocul inițial al lunii următoare
-   în Stoc rămas teoretic și în predarea următoare. */
+   Inventarul poartă luna predării (ex. predarea Noiembrie → inventar Noiembrie). Stoc rămas teoretic îl folosește
+   ca stoc real al lunii și ca stoc inițial pentru luna următoare (inventarul cu luna < luna aleasă). */
 (function(){
   'use strict';
   const LUNI=['','Ianuarie','Februarie','Martie','Aprilie','Mai','Iunie','Iulie','August','Septembrie','Octombrie','Noiembrie','Decembrie'];
@@ -26,7 +26,8 @@
   async function putDoc(sb,k,c){const {error}=await sb.from('rf_documents').upsert({doc_key:k,content:c,updated_at:new Date().toISOString()},{onConflict:'doc_key'});if(error)throw error;}
   function rowsOf(doc){if(!doc)return [];if(Array.isArray(doc))return doc;if(Array.isArray(doc.rows))return doc.rows;if(doc.payload&&Array.isArray(doc.payload.rows))return doc.payload.rows;return [];}
   /* luna (YYYY-MM) a unui rând de inventar, din câmpul data (zz.ll.aaaa sau aaaa-ll-zz) */
-  function rowMonth(r){const d=txt(r.data);let m=d.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})/);if(m)return m[3]+'-'+m[2].padStart(2,'0');m=d.match(/^(\d{4})-(\d{2})/);if(m)return m[1]+'-'+m[2];
+  function rowMonth(r){const ln0=LUNI.findIndex(x=>x&&x.toUpperCase()===txt(r.luna).toUpperCase());if(ln0>0&&/^\d{4}$/.test(txt(r.an)))return txt(r.an)+'-'+String(ln0).padStart(2,'0');
+    const d=txt(r.data);let m=d.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})/);if(m)return m[3]+'-'+m[2].padStart(2,'0');m=d.match(/^(\d{4})-(\d{2})/);if(m)return m[1]+'-'+m[2];
     const ln=LUNI.findIndex(x=>x&&x.toUpperCase()===txt(r.luna).toUpperCase());if(ln>0&&r.an)return txt(r.an)+'-'+String(ln).padStart(2,'0');return '';}
 
   /* rândurile de inventar din stocul real al predării */
@@ -49,13 +50,13 @@
       const idx=await getDoc(sb,'predari-forja:index');const luni=((idx&&idx.luni)||[]).slice().sort();
       if(!luni.length){alert('Nu există nicio predare în Predări Forjă.');return;}
       let pick=luni[luni.length-1];
-      if(luni.length>1){const ans=prompt('Din ce predare generez inventarul de '+cfg.label+'?\n'+luni.map((l,i)=>(i+1)+'. '+lunaTxt(l)+' → inventar 01.'+nextLuna(l).split('-')[1]+'.'+nextLuna(l).split('-')[0]).join('\n')+'\n\nScrie numărul:',String(luni.length));if(ans===null)return;const i=parseInt(ans,10);if(!(i>=1&&i<=luni.length)){alert('Număr invalid.');return;}pick=luni[i-1];}
+      if(luni.length>1){const ans=prompt('Din ce predare generez inventarul de '+cfg.label+'?\n'+luni.map((l,i)=>(i+1)+'. '+lunaTxt(l)).join('\n')+'\n\nScrie numărul:',String(luni.length));if(ans===null)return;const i=parseInt(ans,10);if(!(i>=1&&i<=luni.length)){alert('Număr invalid.');return;}pick=luni[i-1];}
       const P=await getDoc(sb,'predari-forja:'+pick);if(!P){alert('Predarea '+lunaTxt(pick)+' nu a fost găsită.');return;}
-      const target=nextLuna(pick),[ty,tm]=target.split('-');
+      const target=pick,[ty,tm]=target.split('-');
       const rows=build(kind,P,target);
       const key=cfg.docKey(ty);const doc=await getDoc(sb,key);const all=rowsOf(doc);
       const existing=all.filter(r=>rowMonth(r)===target);
-      let msg='Generez inventarul de '+cfg.label+' din 01.'+tm+'.'+ty+' din stocul real al predării '+lunaTxt(pick)+(P.status==='blocat'?' (blocată)':' (încă în lucru)')+':\n'+rows.length+' rânduri.';
+      let msg='Generez inventarul de '+cfg.label+' pe '+lunaTxt(target)+' din stocul real al predării '+lunaTxt(pick)+(P.status==='blocat'?' (blocată)':' (încă în lucru)')+':\n'+rows.length+' rânduri.';
       if(existing.length)msg+='\n\nÎn '+lunaTxt(target)+' există deja '+existing.length+' rânduri de inventar '+cfg.label+'. Vor fi ÎNLOCUITE cu cele generate.';
       if(!confirm(msg+'\n\nContinui?'))return;
       const keep=all.filter(r=>rowMonth(r)!==target);
@@ -63,13 +64,13 @@
       if(cfg.yearDocs)payload.year=ty;delete payload.payload;
       await putDoc(sb,key,payload);
       if(cfg.indexKey){const ix=(await getDoc(sb,cfg.indexKey))||{page_key:cfg.pageKey};const years=new Set((ix.years||[]).map(String));years.add(ty);ix.years=Array.from(years).sort();ix.updatedAt=payload.updatedAt;ix.updatedAtByYear=Object.assign({},ix.updatedAtByYear||{},{[ty]:payload.updatedAt});await putDoc(sb,cfg.indexKey,ix);}
-      alert('Gata: '+rows.length+' rânduri de inventar '+cfg.label+' din 01.'+tm+'.'+ty+(existing.length?' (au înlocuit '+existing.length+' rânduri vechi)':'')+'. Pagina se reîncarcă.');
+      alert('Gata: '+rows.length+' rânduri de inventar '+cfg.label+' pe '+lunaTxt(target)+(existing.length?' (au înlocuit '+existing.length+' rânduri vechi)':'')+'. Pagina se reîncarcă.');
       location.reload();
     }catch(e){console.error(e);alert('Nu s-a putut genera inventarul: '+(e.message||e));}
     finally{btn.disabled=false;btn.textContent=old;}
   }
   window.KADInventarGenerare={install(kind,anchorId){const a=document.getElementById(anchorId);if(!a||document.getElementById('btnGenInv'))return;
-    const b=document.createElement('button');b.id='btnGenInv';b.type='button';b.textContent='⚙ Generează din predare';b.title='Creează inventarul de '+CFG[kind].label+' pe 01 ale lunii următoare din stocul real al unei predări din Predări Forjă';
+    const b=document.createElement('button');b.id='btnGenInv';b.type='button';b.textContent='⚙ Generează din predare';b.title='Creează inventarul de '+CFG[kind].label+' pe luna predării, din stocul real al unei predări din Predări Forjă';
     a.insertAdjacentElement('afterend',b);b.addEventListener('click',()=>run(kind,b));
     /* apare doar pentru cine poate adăuga în inventar (la fel ca butonul „Adaugă”) */
     const add=document.getElementById('btnOpenModal');const sync=()=>{if(!add)return;const cs=getComputedStyle(add);b.style.display=cs.display==='none'||add.hidden?'none':'';b.disabled=!!add.disabled;};
