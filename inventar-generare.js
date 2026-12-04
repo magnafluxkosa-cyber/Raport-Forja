@@ -18,7 +18,10 @@
   const nextLuna=k=>{let [y,m]=k.split('-').map(Number);m++;if(m>12){m=1;y++;}return y+'-'+String(m).padStart(2,'0');};
   const lunaTxt=k=>{const [y,m]=k.split('-');return LUNI[+m]+' '+y;};
   const uid=()=>(window.crypto&&crypto.randomUUID)?crypto.randomUUID():'g'+Date.now().toString(36)+Math.random().toString(36).slice(2,10);
-  function client(){return (window.ERPAuth&&ERPAuth.getSupabaseClient&&ERPAuth.getSupabaseClient())||null;}
+  /* paginile de inventar nu încarcă auth-common: folosim clientul comun din rf-config (aceeași sesiune) */
+  function client(){try{if(window.__RF_SUPABASE_SINGLETON__&&window.__RF_SUPABASE_SINGLETON__.client)return window.__RF_SUPABASE_SINGLETON__.client;}catch(_){}
+    try{if(window.ERPAuth&&ERPAuth.getSupabaseClient){const c=ERPAuth.getSupabaseClient();if(c)return c;}}catch(_){}
+    try{if(window.createRfSupabaseClient)return window.createRfSupabaseClient();}catch(_){}return null;}
   async function getDoc(sb,k){const {data,error}=await sb.from('rf_documents').select('content').eq('doc_key',k).maybeSingle();if(error)throw error;return data?.content||null;}
   async function putDoc(sb,k,c){const {error}=await sb.from('rf_documents').upsert({doc_key:k,content:c,updated_at:new Date().toISOString()},{onConflict:'doc_key'});if(error)throw error;}
   function rowsOf(doc){if(!doc)return [];if(Array.isArray(doc))return doc;if(Array.isArray(doc.rows))return doc.rows;if(doc.payload&&Array.isArray(doc.payload.rows))return doc.payload.rows;return [];}
