@@ -4473,8 +4473,8 @@ async function applyDomPermissions(pageKey, root, options) {
 
   function ensurePwaHead(){
     ensureLink('manifest', MANIFEST_HREF, { crossorigin: 'use-credentials' });
-    ensureLink('apple-touch-icon', '/apple-touch-icon.png?v=20261205');
-    ensureLink('icon', '/favicon-32x32.png?v=20261205', { type: 'image/png', sizes: '32x32' });
+    ensureLink('apple-touch-icon', '/apple-touch-icon.png?v=20261205b');
+    ensureLink('icon', '/favicon-32x32.png?v=20261205b', { type: 'image/png', sizes: '32x32' });
     ensureMeta('theme-color', THEME_COLOR);
     ensureMeta('application-name', APP_TITLE);
     ensureMeta('mobile-web-app-capable', 'yes');
