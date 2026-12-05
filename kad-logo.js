@@ -1,7 +1,7 @@
 (function(){
   const STYLE_ID = 'kad-global-logo-style';
   const LOGO_CLASS = 'kad-inline-logo';
-  const LOGO_SRC = './kad-logo.png?v=20261205b';
+  const LOGO_SRC = './kad-logo.png?v=20261205c';
 
   function hostAlreadyBranded(host){
     const text = (host && host.textContent ? host.textContent : '').replace(/\s+/g, ' ').trim().toUpperCase();
