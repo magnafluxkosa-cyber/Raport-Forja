@@ -1106,8 +1106,8 @@ function getControlCatalogForPage(pageKey) {
       '}',
       /* text clar peste tot: fără umbre/glow pe text (le estompează), randare fină a fonturilor */
       'html[data-rf-theme], html[data-rf-theme] body{',
-      '  -webkit-font-smoothing:antialiased;',
-      '  -moz-osx-font-smoothing:grayscale;',
+      '  -webkit-font-smoothing:auto;',
+      '  -moz-osx-font-smoothing:auto;',
       '  text-rendering:optimizeLegibility;',
       '  font-kerning:normal;',
       '  -webkit-text-size-adjust:100%;',
@@ -1115,6 +1115,10 @@ function getControlCatalogForPage(pageKey) {
       '}',
       'html[data-rf-theme] body *{',
       '  text-shadow:none !important;',
+      /* efectele de sticlă (blur în spate) și will-change scot textul din randarea ClearType pe Windows -> scris mai neclar */
+      '  -webkit-backdrop-filter:none !important;',
+      '  backdrop-filter:none !important;',
+      '  will-change:auto !important;',
       '}',
       'html[data-rf-theme] img{',
       '  image-rendering:auto;',
