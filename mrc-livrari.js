@@ -61,10 +61,31 @@ window.MRCLivrari = (function(){
     return String(r.item).toUpperCase();
   }
   /* toate livrările din MRC de la fromIso încolo: [{item, client, d, v, src}] */
-  function deliveries(fromIso){
+  /* planFirst: reperele care apar în Plan livrări se iau exact din Plan livrări (dată + cantitate) până la ultima lor dată de acolo;
+     după ultima dată din Plan livrări (sau dacă reperul nu e deloc în Plan livrări) se iau din MRC */
+  function planHits(r){
+    if(!PLV) return [];
+    const raw = [r.item, ...(r.alias || [])], names = raw.map(nk); const K = [...PLV.keys()];
+    let hits = K.filter(k => names.includes(k));
+    if(!hits.length){ const b = n => /^\d{7}/.test(n) ? n.slice(0, 7) : ''; const bs = names.map(b).filter(Boolean); if(bs.length) hits = K.filter(k => bs.includes(b(k))); }
+    if(!hits.length){ const sl = x => { const p = String(x || '').split('/')[1]; return p ? nk(p.trim().split(/\s+/)[0]) : ''; }; const ss = raw.map(sl).filter(x => x.length >= 6); if(ss.length) hits = K.filter(k => ss.includes(sl(PLV.get(k).__n))); }
+    return hits;
+  }
+  function deliveries(fromIso, opt){
     const y0 = Number(String(fromIso).slice(0, 4)) || new Date().getFullYear();
     const years = [y0, y0 + 1]; const W = weekList(years).filter(w => daysOf(w)[6] >= fromIso);
     const out = [];
+    if(opt && opt.planFirst){
+      const used = new Set();
+      CFG.repere.forEach(r => {
+        const hits = planHits(r).filter(k => !used.has(k)); hits.forEach(k => used.add(k));
+        const P = {}; hits.forEach(k => Object.entries(PLV.get(k)).forEach(([d, v]) => { if(d === '__n') return; P[d] = (P[d] || 0) + v; }));
+        const pd = Object.keys(P).sort(); const lastP = pd.length ? pd[pd.length - 1] : '';
+        pd.forEach(d => { if(d < fromIso || !(P[d] > 0)) return; out.push({ item: r.item, client: r.client || '', alias: r.alias || [], forj: planName(r), d, v: Math.round(P[d]), src: 'plan' }); });
+        W.forEach(w => { const p = dayPlace(r, w); Object.keys(p).sort().forEach(d => { if(d < fromIso || d <= lastP || !(p[d].v > 0)) return; out.push({ item: r.item, client: r.client || '', alias: r.alias || [], forj: planName(r), d, v: Math.round(p[d].v), src: p[d].src === 'plan' ? 'mrc' : p[d].src }); }); });
+      });
+      return out;
+    }
     CFG.repere.forEach(r => { W.forEach(w => { const p = dayPlace(r, w); Object.keys(p).sort().forEach(d => { if(d < fromIso || !(p[d].v > 0)) return; out.push({ item: r.item, client: r.client || '', alias: r.alias || [], forj: planName(r), d, v: Math.round(p[d].v), src: p[d].src }); }); }); });
     return out;
   }
