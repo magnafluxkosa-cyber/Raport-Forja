@@ -4579,7 +4579,7 @@ async function applyDomPermissions(pageKey, root, options) {
     box.setAttribute('aria-live', 'polite');
     box.innerHTML = '' +
       '<button type="button" class="kad-pwa-close" aria-label="Închide">×</button>' +
-      '<img class="kad-pwa-icon" src="/android-chrome-192x192.png" alt="K.A.D">' +
+      '<img class="kad-pwa-icon" src="/kad-app-192.png" alt="K.A.D">' +
       '<div class="kad-pwa-body">' +
         '<p class="kad-pwa-title">Instalează K.A.D ca aplicație</p>' +
         '<p class="kad-pwa-text">' + (isIos ? 'Pe iPhone: apasă Share, apoi Add to Home Screen.' : 'Deschide K.A.D direct de pe telefon sau desktop, fără să cauți site-ul în browser.') + '</p>' +
