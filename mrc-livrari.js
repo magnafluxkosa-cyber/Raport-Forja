@@ -49,13 +49,24 @@ window.MRCLivrari = (function(){
     if(src !== 'man' && tot > sum + .001){ const d = ds[0]; const e = out[d] || { v: 0, src: 'rest' }; e.v += tot - sum; out[d] = e; }
     return out;
   }
+  /* numele reperului așa cum se scrie în Planificare forjă (forjatul): din MRC → Repere & grupe → „Forjat”;
+     perechile cu forjat comun (7G-0521/22, 358-5253/55) primesc numele comun; Mahle fără forjat → codul de după „/” */
+  function planName(r){
+    const f = String(r.forj || '').trim(); if(f) return f;
+    const n = nk(r.item);
+    for(const o of CFG.repere){ const of = String(o.forj || '').trim(); const m = of.match(/^(.*?)(\d+)\/(\d+)$/); if(!m) continue;
+      const a = nk(m[1] + m[2]), b = nk(m[1] + m[2].slice(0, m[2].length - m[3].length) + m[3]); if(n.startsWith(a) || n.startsWith(b)) return of; }
+    if(String(r.item).includes('/')){ const t = String(r.item).split('/')[1].trim().split(/\s+/).pop(); if(t) return t.toUpperCase(); }
+    const d = String(r.item).replace(/[^0-9]/g, ''); if(/^\d{7}/.test(String(r.item).replace(/[-\s]/g, ''))) return d.slice(0, 3) + '-' + d.slice(3, 7);
+    return String(r.item).toUpperCase();
+  }
   /* toate livrările din MRC de la fromIso încolo: [{item, client, d, v, src}] */
   function deliveries(fromIso){
     const y0 = Number(String(fromIso).slice(0, 4)) || new Date().getFullYear();
     const years = [y0, y0 + 1]; const W = weekList(years).filter(w => daysOf(w)[6] >= fromIso);
     const out = [];
-    CFG.repere.forEach(r => { W.forEach(w => { const p = dayPlace(r, w); Object.keys(p).sort().forEach(d => { if(d < fromIso || !(p[d].v > 0)) return; out.push({ item: r.item, client: r.client || '', alias: r.alias || [], d, v: Math.round(p[d].v), src: p[d].src }); }); }); });
+    CFG.repere.forEach(r => { W.forEach(w => { const p = dayPlace(r, w); Object.keys(p).sort().forEach(d => { if(d < fromIso || !(p[d].v > 0)) return; out.push({ item: r.item, client: r.client || '', alias: r.alias || [], forj: planName(r), d, v: Math.round(p[d].v), src: p[d].src }); }); }); });
     return out;
   }
-  return { load, deliveries, nk };
+  return { load, deliveries, nk, planName };
 })();
