@@ -155,6 +155,7 @@
         <div class="subtitle">Comenzile sunt afișate pe transport: același număr de transport poate cuprinde ambele zale pereche, fiecare pe rând separat.</div>
       </div>
       <div class="actions">
+        <button class="btn" id="btnFromMrc" type="button" title="Preia livrările din MRC (Cerere piese), cu datele din Plan livrări">⤓ Preia din MRC</button>
         <button class="btn" id="btnAdd" type="button">Adaugă comandă</button>
         <button class="btn danger" id="btnLogout" type="button">Logout</button>
       </div>
@@ -210,6 +211,20 @@
   <datalist id="repereList"></datalist>
   <datalist id="monthList"></datalist>
 
+  <div id="mrcModal" style="display:none;position:fixed;inset:0;z-index:9000;background:rgba(20,24,40,.45);align-items:flex-start;justify-content:center;padding:40px 16px;overflow:auto">
+    <div style="background:#fff;border-radius:14px;max-width:980px;width:100%;padding:18px 20px;box-shadow:0 20px 60px rgba(0,0,0,.3);font-size:14px;color:#14181c">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><b style="font-size:18px">Preia livrările din MRC</b><button class="btn" type="button" id="mrcClose">Închide</button></div>
+      <div style="margin:8px 0 10px;color:#4b5563;font-size:13px">Zalele primesc număr de transport (câte un transport pe camion, ambele zale pe același număr; unde tabelul de zale are deja transportul pe acea dată, se folosește numărul de acolo). Restul (Mahle, inele, flanșe …) se iau fără număr de transport, cu data din Plan livrări.</div>
+      <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+        <label>De la data <input type="date" id="mrcFrom" style="padding:4px 6px"></label>
+        <label>Clienți <select id="mrcClient" style="padding:4px 6px"><option value="">toți</option></select></label>
+        <button class="btn" type="button" id="mrcPreview">Recalculează</button>
+      </div>
+      <div id="mrcSummary" style="font-weight:700;margin-bottom:8px"></div>
+      <div style="max-height:52vh;overflow:auto;border:1px solid #d6d9e0;border-radius:8px"><table style="width:100%;border-collapse:collapse;font-size:12.5px" id="mrcTable"></table></div>
+      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px"><button class="btn" type="button" id="mrcApply" style="background:#2b7a3d;color:#fff">Adaugă în Comenzi livrare</button></div>
+    </div>
+  </div>
 <script>
 (function(){
   'use strict';
@@ -879,6 +894,98 @@ async function resolvePagePermissions(){
   function bindEvents(){
     els.searchReper.addEventListener('input', function(){ renderTable(); });
     els.btnAdd.addEventListener('click', function(){ if(!state.canEdit) return; refreshActiveFilterState(); const year = Number(state.activeYear || new Date().getFullYear()); const month = state.activeMonth || getMonthName(new Date().getMonth()+1); state.rows.push({ id:'order-' + Date.now() + '-' + Math.random().toString(36).slice(2), an:year, luna:month, reper:'', nrTransport:'', dataLivrare:'', cantitate:0, observatii:'' }); renderFilters(); buildRepereList(); renderTable(); queueSave(); });
+    /* ---------- Preia din MRC ---------- */
+    (function(){
+      const $m = id => document.getElementById(id);
+      const btn = $m('btnFromMrc'); if(!btn) return;
+      const TRUCK = { '9K-6628':3600, '229-6909':2200, '503-0761':1210, '106-1625':2200, '378-8241':1650, '248-2307':1650, '417-3595':2200, '418-2091':1650 };
+      const NK = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g,'');
+      let loaded = false, plan = null;
+      function pairOfItem(item, alias){
+        const ns = [item].concat(alias || []).map(NK);
+        for(const def of TRACKING_DOC_DEFS){ for(let i = 0; i < 2; i++){ const p = NK(def.pair[i]); if(ns.some(n => n.startsWith(p))) return { def, side:i, part:def.pair[i] }; } }
+        return null;
+      }
+      function reperForOther(item, alias){
+        const ns = [item].concat(alias || []).map(NK); const base = n => /^[0-9A-Z]{7}/.test(n) ? n.slice(0,7) : n;
+        const ex = state.rows.map(r => r.reper).filter(Boolean);
+        const hit = ex.find(r => ns.includes(NK(r))) || ex.find(r => { const e = NK(r); return e.length >= 6 && ns.some(n => n.startsWith(e) || e.startsWith(n) || (base(n) === base(e) && base(e).length >= 7)); });
+        return hit || upper(item);
+      }
+      function build(){
+        const fromIso = $m('mrcFrom').value || new Date().toISOString().slice(0,10);
+        const cli = $m('mrcClient').value;
+        const list = window.MRCLivrari.deliveries(fromIso).filter(x => !cli || x.client === cli);
+        const newRows = [];
+        /* zale: pe pereche + dată */
+        const zg = new Map();
+        list.forEach(x => {
+          const p = pairOfItem(x.item, x.alias);
+          if(p){ const k = p.def.pair.join('|') + '|' + x.d; const g = zg.get(k) || { def:p.def, d:x.d, q:[0,0], src:x.src }; g.q[p.side] = Math.max(g.q[p.side], x.v); zg.set(k, g); }
+          else{ /* numele din Planificare forjă; aceeași dată + același forjat (ex. 7G0521 + 7G0522 → 7G-0521/22) → un singur rând */
+            const rep = x.forj || reperForOther(x.item, x.alias); const ex = newRows.find(r => !r.pair && r.reper === rep && r.d === x.d);
+            if(ex){ ex.q += x.v; ex.items.push(x.item); } else newRows.push({ reper: rep, d:x.d, q:x.v, nr:'', client:x.client, src:x.src, items:[x.item] }); }
+        });
+        /* doar adaugă: nu se șterge nimic; o livrare care există deja (același reper, aceeași dată) nu se mai adaugă */
+        const exists = new Set(state.rows.map(r => getCanonicalReperKey(r.reper) + '|' + getRowDeliveryIso(r)));
+        const has = (rep, d) => exists.has(getCanonicalReperKey(rep) + '|' + d);
+        Array.from(zg.keys()).forEach(k => { const g = zg.get(k); if(has(g.def.pair[0], g.d) || has(g.def.pair[1], g.d)) zg.delete(k); });
+        for(let i = newRows.length - 1; i >= 0; i--){ if(has(newRows[i].reper, newRows[i].d)) newRows.splice(i, 1); }
+        const willRemove = [];
+        const removeIds = new Set(willRemove.map(r => String(r.id)));
+        const used = new Map();
+        Array.from(zg.values()).sort((a,b) => a.d.localeCompare(b.d)).forEach(g => {
+          const pairKey = getTransportPairKey(g.def.pair[0]); const T = TRUCK[g.def.pair[0]] || 2200; const year = Number(g.d.slice(0,4));
+          const qmax = Math.max(g.q[0], g.q[1]); const n = Math.max(1, Math.ceil(qmax / T - 0.01));
+          const usedSet = used.get(pairKey) || new Set(); used.set(pairKey, usedSet);
+          /* transporturile din tabelul de zale cu aceeași dată */
+          /* transporturile din tabelul de zale: întâi cele cu aceeași dată, apoi cele din aceeași săptămână (ex. plan 10.12, tabel 11.12) */
+          const wkOf = iso => { const d = new Date(iso + 'T12:00:00'); const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); const dn = t.getUTCDay() || 7; t.setUTCDate(t.getUTCDate() + 4 - dn); const y = t.getUTCFullYear(); return y + '-' + Math.ceil(((t - Date.UTC(y,0,1)) / 864e5 + 1) / 7); };
+          const trk = getTrackingRowsForPair(pairKey).filter(t => cleanDeliveryIso(t.dataLivrare)).map(t => ({ nr:getTransportNumber(t.nrTransport), d:cleanDeliveryIso(t.dataLivrare) })).filter(t => t.nr && !usedSet.has(t.nr));
+          const fromTable = trk.filter(t => t.d === g.d).map(t => t.nr).sort((a,b) => a - b).concat(trk.filter(t => t.d !== g.d && wkOf(t.d) === wkOf(g.d)).map(t => t.nr).sort((a,b) => a - b));
+          let maxNr = 0; getTrackingRowsForPair(pairKey).forEach(t => { maxNr = Math.max(maxNr, getTransportNumber(t.nrTransport)); });
+          state.rows.forEach(r => { if(removeIds.has(String(r.id))) return; if(getTransportPairKey(r.reper) !== pairKey) return; const y = Number(r.an) || Number(String(getRowDeliveryIso(r)).slice(0,4)); if(y && y !== year) return; maxNr = Math.max(maxNr, getTransportNumber(r.nrTransport)); });
+          usedSet.forEach(nr => { maxNr = Math.max(maxNr, nr); });
+          let left = [g.q[0], g.q[1]];
+          for(let i = 0; i < n; i++){
+            const nr = fromTable.length ? fromTable.shift() : (maxNr + 1);
+            usedSet.add(nr); maxNr = Math.max(maxNr, nr);
+            [0,1].forEach(sd => { const q = i === n - 1 ? left[sd] : Math.min(T, left[sd]); left[sd] -= q; if(q > 0) newRows.push({ reper: g.def.pair[sd], d:g.d, q, nr:String(nr), pair:true, src:g.src }); });
+          }
+        });
+        newRows.sort((a,b) => a.d.localeCompare(b.d) || (Number(a.nr)||0) - (Number(b.nr)||0) || a.reper.localeCompare(b.reper));
+        plan = { fromIso, newRows, removeIds, willRemove };
+        const SRC = { plan:'Plan livrări', mrc:'export MRC', man:'pus de mână în MRC', rest:'săptămâna MRC (fără dată)' };
+        $m('mrcSummary').textContent = `Se adaugă ${newRows.length} rânduri (${newRows.filter(r => r.pair).length} la zale, ${newRows.filter(r => !r.pair).length} la restul)` + (true ? ` · comenzile existente rămân neatinse (livrările care sunt deja în tabel, același reper și aceeași dată, nu se mai adaugă)` : '') + '.';
+        $m('mrcTable').innerHTML = '<thead><tr style="background:#eef1f6;position:sticky;top:0"><th style="padding:5px;text-align:left">Data livrării</th><th>Nr. transport</th><th style="text-align:left">Reper (ca în Planificare forjă)</th><th style="text-align:right">Cantitate</th><th style="text-align:left">Sursa datei</th></tr></thead><tbody>' +
+          newRows.map(r => `<tr style="border-top:1px solid #eee"><td style="padding:4px 6px">${isoToDisplay(r.d)}</td><td style="text-align:center;font-weight:700">${escapeHtml(r.nr || '—')}</td><td>${escapeHtml(r.reper)}${r.items && (r.items.length > 1 || r.items[0] !== r.reper) ? ` <span style="color:#6b7280">(${escapeHtml(r.items.join(' + '))})</span>` : ''}</td><td style="text-align:right">${formatNumber(r.q)}</td><td style="color:#6b7280">${escapeHtml(SRC[r.src] || '')}</td></tr>`).join('') + '</tbody>';
+      }
+      async function open(){
+        if(!state.canEdit){ alert('Nu ai drept de editare pe această pagină.'); return; }
+        $m('mrcModal').style.display = 'flex';
+        if(!$m('mrcFrom').value){ const t = new Date(); $m('mrcFrom').value = t.getFullYear() + '-' + String(t.getMonth()+1).padStart(2,'0') + '-' + String(t.getDate()).padStart(2,'0'); }
+        $m('mrcSummary').textContent = 'Se încarcă MRC și Plan livrări…'; $m('mrcTable').innerHTML = '';
+        try{
+          if(!loaded){ await window.MRCLivrari.load(state.supabase, async k => { const d = await readDocumentCompat(k); return d ? (d.content || d.data) : null; }); loaded = true;
+            const cs = Array.from(new Set(window.MRCLivrari.deliveries('2000-01-01').map(x => x.client).filter(Boolean))).sort();
+            $m('mrcClient').innerHTML = '<option value="">toți</option>' + cs.map(c => `<option>${escapeHtml(c)}</option>`).join(''); }
+          build();
+        }catch(e){ console.error(e); $m('mrcSummary').textContent = 'Nu am putut citi MRC: ' + (e && e.message || e); }
+      }
+      btn.addEventListener('click', open);
+      $m('mrcClose').addEventListener('click', () => { $m('mrcModal').style.display = 'none'; });
+      ['mrcFrom','mrcClient'].forEach(id => $m(id).addEventListener('change', () => { if(loaded) build(); }));
+      $m('mrcPreview').addEventListener('click', () => { if(loaded) build(); });
+      $m('mrcApply').addEventListener('click', () => {
+        if(!plan || !plan.newRows.length){ alert('Nu e nimic de adăugat.'); return; }
+        if(!confirm(`Adaug ${plan.newRows.length} rânduri` + (plan.removeIds.size ? ` și șterg ${plan.removeIds.size} comenzi existente de la ${isoToDisplay(plan.fromIso)} încolo` : '') + '?')) return;
+        plan.newRows.forEach(r => { state.rows.push({ id:'order-' + Date.now() + '-' + Math.random().toString(36).slice(2), an:Number(r.d.slice(0,4)), luna:getMonthName(Number(r.d.slice(5,7))), reper:r.reper, nrTransport:r.nr, dataLivrare:r.d, cantitate:r.q, observatii: r.items && (r.items.length > 1 || r.items[0] !== r.reper) ? ('din MRC: ' + r.items.join(' + ')) : 'din MRC' }); });
+        $m('mrcModal').style.display = 'none';
+        renderFilters(); buildRepereList(); renderTable(); queueSave();
+        alert('Am adăugat ' + plan.newRows.length + ' rânduri din MRC.');
+        plan = null;
+      });
+    })();
     els.btnLogout.addEventListener('click', async function(){ try{ if(window.ERPAuth) await window.ERPAuth.signOut(); }catch(_e){} window.location.href = 'login.html'; });
     document.querySelectorAll('.paletteBtn[data-color]').forEach(btn => {
       btn.addEventListener('click', function(){
@@ -952,6 +1059,7 @@ async function resolvePagePermissions(){
   boot();
 })();
 </script>
+  <script src="./mrc-livrari.js?v=20261205d"></script>
   <script src="./mobile-erp.js"></script>
   <script src="./kad-logo.js"></script>
 
