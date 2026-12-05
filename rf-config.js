@@ -1103,6 +1103,21 @@ function getControlCatalogForPage(pageKey) {
       '}',
       'html[data-rf-theme] .status{',
       '  opacity:1 !important;',
+      '}',
+      /* text clar peste tot: fără umbre/glow pe text (le estompează), randare fină a fonturilor */
+      'html[data-rf-theme], html[data-rf-theme] body{',
+      '  -webkit-font-smoothing:antialiased;',
+      '  -moz-osx-font-smoothing:grayscale;',
+      '  text-rendering:optimizeLegibility;',
+      '  font-kerning:normal;',
+      '  -webkit-text-size-adjust:100%;',
+      '  text-size-adjust:100%;',
+      '}',
+      'html[data-rf-theme] body *{',
+      '  text-shadow:none !important;',
+      '}',
+      'html[data-rf-theme] img{',
+      '  image-rendering:auto;',
       '}'
     ].join('\n');
   }
