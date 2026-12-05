@@ -156,6 +156,7 @@
       </div>
       <div class="actions">
         <button class="btn" id="btnFromMrc" type="button" title="Preia livrările din MRC (Cerere piese), cu datele din Plan livrări">⤓ Preia din MRC</button>
+        <button class="btn" id="btnPrintZale" type="button" title="Foaie A4 cu livrările de zale dintr-o lună, în ordinea livrării">🖨 Foaie livrări zale</button>
         <button class="btn" id="btnAdd" type="button">Adaugă comandă</button>
         <button class="btn danger" id="btnClearAll" type="button" title="Șterge toate comenzile (se salvează întâi o copie)">Șterge tot</button>
         <button class="btn danger" id="btnLogout" type="button">Logout</button>
@@ -909,6 +910,84 @@ async function resolvePagePermissions(){
         catch(e){ alert('Nu am putut salva copia de siguranță, așa că NU am șters nimic.\n' + (e && e.message || e)); return; }
         state.rows = []; renderFilters(); buildRepereList(); renderTable(); queueSave();
         alert('Am șters ' + n + ' comenzi. Copia de siguranță: ' + key);
+      });
+    })();
+    /* ---------- Foaie livrări zale (A4) ---------- */
+    (function(){
+      const btn = document.getElementById('btnPrintZale'); if(!btn) return;
+      const ZI = ['Duminică','Luni','Marți','Miercuri','Joi','Vineri','Sâmbătă'];
+      const wrap = document.createElement('div');
+      wrap.id = 'printZaleModal';
+      wrap.style.cssText = 'display:none;position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:9999;align-items:center;justify-content:center';
+      wrap.innerHTML = '<div style="background:#fff;border-radius:14px;padding:18px 20px;min-width:320px;box-shadow:0 20px 50px rgba(0,0,0,.25)">' +
+        '<b style="font-size:17px">Foaie livrări zale</b>' +
+        '<div style="margin:12px 0 6px;font-size:13px;color:#4b5563">Alege luna:</div>' +
+        '<input type="month" id="przMonth" style="font-size:15px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px">' +
+        '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn" type="button" id="przCancel">Renunță</button><button class="btn" type="button" id="przGo">🖨 Deschide foaia</button></div></div>';
+      document.body.appendChild(wrap);
+      const $ = id => document.getElementById(id);
+      btn.addEventListener('click', () => {
+        if(!$('przMonth').value){ const t = new Date(); $('przMonth').value = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2,'0'); }
+        wrap.style.display = 'flex';
+      });
+      $('przCancel').addEventListener('click', () => { wrap.style.display = 'none'; });
+      const fmt = n => Math.round(n).toLocaleString('ro-RO');
+      $('przGo').addEventListener('click', () => {
+        const ym = $('przMonth').value; if(!/^\d{4}-\d{2}$/.test(ym)){ alert('Alege luna.'); return; }
+        const groups = new Map();
+        state.rows.forEach(r => {
+          const d = getRowDeliveryIso(r); if(!d || d.slice(0,7) !== ym) return;
+          const pk = getTransportPairKey(r.reper); if(!pk || pk.indexOf('SINGLE|') === 0) return;
+          const def = TRACKING_DOC_DEFS.find(x => getTransportPairKey(x.pair[0]) === pk); if(!def) return;
+          const side = getCanonicalReperKey(r.reper) === getCanonicalReperKey(def.pair[1]) ? 1 : 0;
+          const nr = trimText(r.nrTransport);
+          const k = pk + '|' + d + '|' + (nr || ('fara-' + r.id));
+          const g = groups.get(k) || { d, nr, def, q:[0,0] };
+          g.q[side] += Math.max(0, Math.round(toNumber(r.cantitate)));
+          groups.set(k, g);
+        });
+        const list = Array.from(groups.values()).sort((a,b) => a.d.localeCompare(b.d) || (getTransportNumber(a.nr) - getTransportNumber(b.nr)) || a.def.pair[0].localeCompare(b.def.pair[0]));
+        if(!list.length){ alert('Nu sunt livrări de zale în luna aleasă.'); return; }
+        const [Y, M] = ym.split('-').map(Number);
+        const monthName = getMonthName(M) + ' ' + Y;
+        const pairLabel = def => def.pair[0] + ' / ' + def.pair[1].split('-').pop();
+        const tot = { a:0, b:0 }; const perPair = new Map();
+        const rowsHtml = list.map((g, i) => {
+          const dt = new Date(g.d + 'T00:00:00'); const t = g.q[0] + g.q[1]; tot.a += g.q[0]; tot.b += g.q[1];
+          const pp = perPair.get(pairLabel(g.def)) || { n:0, a:0, b:0 }; pp.n++; pp.a += g.q[0]; pp.b += g.q[1]; perPair.set(pairLabel(g.def), pp);
+          const newDay = i > 0 && list[i-1].d !== g.d;
+          return `<tr class="${newDay ? 'nd' : ''}"><td class="c">${i+1}</td><td class="c">${isoToDisplay(g.d)}</td><td>${ZI[dt.getDay()]}</td><td class="c b">${escapeHtml(g.nr || '—')}</td><td class="b z">${escapeHtml(pairLabel(g.def))}</td><td class="r">${g.q[0] ? fmt(g.q[0]) : ''}</td><td class="r">${g.q[1] ? fmt(g.q[1]) : ''}</td><td class="r b">${fmt(t)}</td><td></td><td></td></tr>`;
+        }).join('');
+        const sumHtml = Array.from(perPair.entries()).sort((a,b) => a[0].localeCompare(b[0])).map(([k,v]) => `<tr><td class="b">${escapeHtml(k)}</td><td class="c">${v.n}</td><td class="r">${fmt(v.a)}</td><td class="r">${fmt(v.b)}</td><td class="r b">${fmt(v.a + v.b)}</td></tr>`).join('');
+        const html = `<!DOCTYPE html><html lang="ro"><head><meta charset="utf-8"><title>Livrări zale ${escapeHtml(monthName)}</title><style>
+          @page{size:A4 portrait;margin:10mm}
+          *{box-sizing:border-box}body{font-family:Arial,Helvetica,sans-serif;color:#111;margin:0;font-size:11pt}
+          h1{font-size:16pt;margin:0 0 2mm}.sub{font-size:9pt;color:#555;margin-bottom:4mm}
+          table{width:100%;border-collapse:collapse}th,td{border:1px solid #444;padding:1.6mm 1.8mm;vertical-align:middle}
+          th{background:#e5e7eb;font-size:9.5pt}thead{display:table-header-group}tr{page-break-inside:avoid}
+          .c{text-align:center}.r{text-align:right;white-space:nowrap}.b{font-weight:700}
+          tr.nd td{border-top:2px solid #000}
+          tfoot{display:table-row-group}tfoot td{font-weight:700;background:#f3f4f6}td.z{white-space:nowrap}
+          h2{font-size:12pt;margin:6mm 0 2mm}.sum{width:60%}
+          .sig{display:flex;justify-content:space-between;margin-top:12mm;font-size:10pt}
+          .bar{margin:0 0 4mm}.bar button{font-size:12pt;padding:6px 14px}
+          @media print{.bar{display:none}}
+        </style></head><body>
+          <div class="bar"><button onclick="window.print()">🖨 Imprimă</button></div>
+          <h1>Livrări zale — ${escapeHtml(monthName)}</h1>
+          <div class="sub">În ordinea livrării · ${list.length} transporturi · tipărit ${new Date().toLocaleString('ro-RO')}</div>
+          <table><thead><tr><th style="width:7mm">Nr.</th><th style="width:22mm">Data</th><th style="width:18mm">Zi</th><th style="width:16mm">Transport</th><th>Zale</th><th style="width:18mm">Cant. stânga</th><th style="width:18mm">Cant. dreapta</th><th style="width:18mm">Total</th><th style="width:9mm">✓</th><th style="width:26mm">Observații</th></tr></thead>
+          <tbody>${rowsHtml}</tbody>
+          <tfoot><tr><td colspan="5">Total ${escapeHtml(monthName)}</td><td class="r">${fmt(tot.a)}</td><td class="r">${fmt(tot.b)}</td><td class="r">${fmt(tot.a + tot.b)}</td><td></td><td></td></tr></tfoot></table>
+          <h2>Total pe zale</h2>
+          <table class="sum"><thead><tr><th>Zale</th><th>Transporturi</th><th>Stânga</th><th>Dreapta</th><th>Total</th></tr></thead><tbody>${sumHtml}</tbody></table>
+          <div class="sig"><div>Întocmit: ____________________</div><div>Verificat: ____________________</div></div>
+        </body></html>`;
+        const w = window.open('', '_blank');
+        if(!w){ alert('Browserul a blocat fereastra nouă. Permite pop-up pentru kad-system.ro și încearcă din nou.'); return; }
+        w.document.open(); w.document.write(html); w.document.close();
+        wrap.style.display = 'none';
+        setTimeout(() => { try{ w.focus(); w.print(); }catch(_e){} }, 400);
       });
     })();
     /* ---------- Preia din MRC ---------- */
