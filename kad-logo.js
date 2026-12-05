@@ -1,7 +1,7 @@
 (function(){
   const STYLE_ID = 'kad-global-logo-style';
   const LOGO_CLASS = 'kad-inline-logo';
-  const LOGO_SRC = './kad-logo.png?v=20261205c';
+  const LOGO_SRC = './kad-logo.png?v=20261205d';
 
   function hostAlreadyBranded(host){
     const text = (host && host.textContent ? host.textContent : '').replace(/\s+/g, ' ').trim().toUpperCase();
@@ -25,7 +25,12 @@
 
     const word = document.createElement('div');
     word.className = 'kad-inline-wordmark';
-    word.textContent = 'K.A.D';
+    const wimg = document.createElement('img');
+    wimg.src = './kad-wordmark.png?v=20261205d';
+    wimg.alt = 'K.A.D SYSTEM';
+    wimg.className = 'kad-inline-wordimg';
+    wimg.decoding = 'async';
+    word.appendChild(wimg);
 
     box.appendChild(badge);
     box.appendChild(word);
@@ -75,6 +80,12 @@
       .${LOGO_CLASS} img{
         width:100%;
         height:100%;
+        object-fit:contain;
+        display:block;
+      }
+      .${LOGO_CLASS} img.kad-inline-wordimg{
+        width:auto;
+        height:40px;
         object-fit:contain;
         display:block;
       }
@@ -131,6 +142,7 @@
           height:46px;
           flex-basis:46px;
         }
+        .${LOGO_CLASS} img.kad-inline-wordimg{ height:34px; }
         .${LOGO_CLASS} .kad-inline-wordmark{
           font-size:20px;
           letter-spacing:.15em;
@@ -157,6 +169,7 @@
           height:40px;
           flex-basis:40px;
         }
+        .${LOGO_CLASS} img.kad-inline-wordimg{ height:28px; }
         .${LOGO_CLASS} .kad-inline-wordmark{
           font-size:17px;
           letter-spacing:.12em;

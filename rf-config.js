@@ -4473,8 +4473,8 @@ async function applyDomPermissions(pageKey, root, options) {
 
   function ensurePwaHead(){
     ensureLink('manifest', MANIFEST_HREF, { crossorigin: 'use-credentials' });
-    ensureLink('apple-touch-icon', '/apple-touch-icon.png?v=20261205c');
-    ensureLink('icon', '/favicon-32x32.png?v=20261205c', { type: 'image/png', sizes: '32x32' });
+    ensureLink('apple-touch-icon', '/apple-touch-icon.png?v=20261205d');
+    ensureLink('icon', '/favicon-32x32.png?v=20261205d', { type: 'image/png', sizes: '32x32' });
     ensureMeta('theme-color', THEME_COLOR);
     ensureMeta('application-name', APP_TITLE);
     ensureMeta('mobile-web-app-capable', 'yes');
@@ -4579,7 +4579,7 @@ async function applyDomPermissions(pageKey, root, options) {
     box.setAttribute('aria-live', 'polite');
     box.innerHTML = '' +
       '<button type="button" class="kad-pwa-close" aria-label="Închide">×</button>' +
-      '<img class="kad-pwa-icon" src="/kad-app2-192.png" alt="K.A.D">' +
+      '<img class="kad-pwa-icon" src="/kad-app3-192.png" alt="K.A.D">' +
       '<div class="kad-pwa-body">' +
         '<p class="kad-pwa-title">Instalează K.A.D ca aplicație</p>' +
         '<p class="kad-pwa-text">' + (isIos ? 'Pe iPhone: apasă Share, apoi Add to Home Screen.' : 'Deschide K.A.D direct de pe telefon sau desktop, fără să cauți site-ul în browser.') + '</p>' +
