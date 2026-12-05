@@ -76,9 +76,6 @@
     { page_key: 'stoc-ramas-teoretic', page_name: 'Stoc rămas teoretic' },
     { page_key: 'predari-forja', page_name: 'Predări Forjă' },
     { page_key: 'comenzi-otel', page_name: 'MRC' },
-    { page_key: 'mrc-necesar-otel', page_name: 'MRC / Necesar Oțel' },
-    { page_key: 'mrc-comenzi-otel', page_name: 'MRC / Comenzi oțel' },
-    { page_key: 'mrc-comenzi-saptamanale', page_name: 'MRC / Comenzi săptămânale' },
     { page_key: 'zale-9k-6628-29', page_name: '9K-6628/29' },
     { page_key: 'zale-229-6909-10', page_name: '229-6909/10' },
     { page_key: 'zale-503-0761-62', page_name: '503-0761/62' },
@@ -176,9 +173,6 @@ var PAGE_CONTROL_OVERRIDES = Object.freeze({
     Object.freeze({ control_key:'nav.livrari-zale', control_label:'Buton LIVRĂRI ZALE', control_type:'action' }),
     Object.freeze({ control_key:'nav.centralizator-livrari-zale', control_label:'Buton CENTRALIZATOR LIVRĂRI', control_type:'action' }),
     Object.freeze({ control_key:'nav.stoc-ramas-teoretic', control_label:'Buton STOC RĂMAS TEORETIC', control_type:'action' }),
-    Object.freeze({ control_key:'nav.mrc-necesar-otel', control_label:'Buton MRC / NECESAR OȚEL', control_type:'action' }),
-    Object.freeze({ control_key:'nav.mrc-comenzi-otel', control_label:'Buton COMENZI OȚEL', control_type:'action' }),
-    Object.freeze({ control_key:'nav.mrc-comenzi-saptamanale', control_label:'Buton COMENZI SĂPTĂMÂNALE', control_type:'action' }),
     Object.freeze({ control_key:'nav.login', control_label:'Buton Login', control_type:'action' }),
     Object.freeze({ control_key:'nav.logout', control_label:'Buton Logout', control_type:'action' }),
     Object.freeze({ control_key:'dashboard.palette', control_label:'Paletă temă', control_type:'action' }),
@@ -3398,47 +3392,6 @@ async function applyDomPermissions(pageKey, root, options) {
         ['section.table-main','Tabel stoc rămas teoretic'],
         ['section.summary','Sumare stoc teoretic']
       ])
-    }),
-    'mrc-necesar-otel': Object.freeze({
-      hint: 'MRC / Necesar Oțel: doar tabelul principal și filtrele reale.',
-      items: makeCrudCatalog([
-        ['field.an','Câmp An'],
-        ['field.luna','Câmp Lună'],
-        ['field.reper','Câmp Reper'],
-        ['field.diametru','Câmp Diametru'],
-        ['field.calitate','Câmp Calitate'],
-        ['field.necesar','Câmp Necesar'],
-        ['field.stoc','Câmp Stoc']
-      ], [
-        ['section.table-main','Tabel MRC necesar oțel']
-      ])
-    }),
-    'mrc-comenzi-otel': Object.freeze({
-      hint: 'MRC / Comenzi oțel: tabelul de comenzi, filtrarea și câmpurile de comandă.',
-      items: makeCrudCatalog([
-        ['field.an','Câmp An'],
-        ['field.luna','Câmp Lună'],
-        ['field.reper','Câmp Reper'],
-        ['field.diametru','Câmp Diametru'],
-        ['field.calitate','Câmp Calitate'],
-        ['field.comandat','Câmp Cantitate comandată'],
-        ['field.stoc','Câmp Stoc']
-      ], [
-        ['section.table-main','Tabel MRC comenzi oțel']
-      ])
-    }),
-    'mrc-comenzi-saptamanale': Object.freeze({
-      hint: 'MRC / Comenzi săptămânale: tabelul săptămânal și câmpurile de planificare.',
-      items: makeCrudCatalog([
-        ['field.an','Câmp An'],
-        ['field.luna','Câmp Lună'],
-        ['field.reper','Câmp Reper'],
-        ['field.cantitate','Câmp Cantitate'],
-        ['field.client','Câmp Client'],
-        ['field.observatii','Câmp Observații']
-      ], [
-        ['section.table-main','Tabel MRC comenzi săptămânale']
-      ])
     })
   });
 
@@ -4814,9 +4767,6 @@ async function applyDomPermissions(pageKey, root, options) {
     'plan-necesar-piese': 'PLAN NECESAR PIESE',
     'comenzi-livrare': 'COMENZI LIVRARE',
     'lista-vanzari': 'LISTA VÂNZĂRI',
-    'mrc-necesar-otel': 'MRC / NECESAR OȚEL',
-    'mrc-comenzi-otel': 'COMENZI OȚEL',
-    'mrc-comenzi-saptamanale': 'COMENZI SĂPTĂMÂNALE',
     'pontaj-forja': 'PONTAJ FORJA',
     'pontaj-sef-echipa': 'PONTAJ ȘEF ECHIPĂ',
     'pontaj-mecanici': 'PONTAJ MECANICI',
