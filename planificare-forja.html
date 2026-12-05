@@ -6838,19 +6838,41 @@ function getDefaultPermissions(role){
       if(!row) return;
       const opts = options && typeof options === 'object' ? options : {};
       const slot = row.slots[machine] || normalizePlanSlot();
+      let changed = false;
       if(field === 'reper'){
         const nextValue = trimText(value).toUpperCase();
         if(slot.reper !== nextValue){
           slot.reper = nextValue;
           slot.realizat_seed = 0;
+          changed = true;
         }
       }else if(field === 'planificat'){
-        slot.planificat = Math.max(0, Math.round(toNumber(value)));
-      }
+        const nv = Math.max(0, Math.round(toNumber(value)));
+        if(slot.planificat !== nv){ slot.planificat = nv; changed = true; }
+      }else changed = true;
       row.slots[machine] = slot;
+      if(!changed) return false; /* nimic schimbat (doar ai trecut prin celulă) → fără salvare și fără redesenare */
       state.hasPendingLocalChanges = true;
       if(opts.save !== false) queueSave();
-      if(opts.rebuild) rebuildLocalDerived(true);
+      if(opts.rebuild === 'later') scheduleLocalRebuild();
+      else if(opts.rebuild) rebuildLocalDerived(true);
+      return true;
+    }
+    /* recalcularea tabelului se face după o scurtă pauză, nu la fiecare celulă (cu 2026+2027 tabelul are peste 700 de rânduri) */
+    function scheduleLocalRebuild(){
+      if(state.rebuildTimer) clearTimeout(state.rebuildTimer);
+      state.rebuildTimer = setTimeout(function run(){
+        if(state.multiSelect && state.multiSelect.active){ state.rebuildTimer = setTimeout(run, 300); return; } /* nu redesenăm în mijlocul unui clic */
+        const a = document.activeElement;
+        if(a && a.classList && a.classList.contains('cell-input')){
+          const r = findRow(a.dataset.rowId); const sl = r && r.slots && r.slots[a.dataset.machine];
+          const model = sl ? (a.dataset.field === 'reper' ? trimText(sl.reper) : String(sl.planificat || '')) : '';
+          const cur = a.dataset.field === 'reper' ? trimText(a.value).toUpperCase() : String(Math.max(0, Math.round(toNumber(a.value))) || '');
+          if(cur !== model && trimText(a.value) !== ''){ state.rebuildTimer = setTimeout(run, 700); return; }
+        }
+        state.rebuildTimer = null;
+        rebuildLocalDerived(true);
+      }, 600);
     }
     function buildNewRowForYear(year){
       const sameYearRows = state.rows.filter(row => String(row.an) === String(year));
@@ -7962,7 +7984,15 @@ function addRow(){
       }
       try{
         setCloudIndicator('is-saving', 'Cloud: verific salvarea...');
-        const remoteDoc = await readRemoteDocumentDirect(DOC_KEY);
+        /* dacă în cloud e tot ultima noastră salvare, nu mai descărcăm tot documentul (~0,5 MB) doar ca să-l verificăm */
+        let remoteDoc = null;
+        try{
+          if(state.lastSavedDoc && state.lastSavedDbAt){
+            const chk = await state.supabase.from('rf_documents').select('updated_at').eq('doc_key', DOC_KEY).maybeSingle();
+            if(chk && !chk.error && chk.data && String(chk.data.updated_at) === String(state.lastSavedDbAt)) remoteDoc = state.lastSavedDoc;
+          }
+        }catch(_e){}
+        if(!remoteDoc) remoteDoc = await readRemoteDocumentDirect(DOC_KEY);
         const nextUpdatedAt = nowIso();
         const payload = buildPayload();
         payload.updated_at = nextUpdatedAt;
@@ -7975,12 +8005,22 @@ function addRow(){
           window.alert(validation.reason + '\n\nNu s-a salvat nimic peste cloud. Reîncarcă pagina sau verifică backup-ul înainte de salvare.');
           return;
         }
-        setCloudIndicator('is-saving', 'Cloud: creez backup...');
-        const backupKey = await backupRemotePlanBeforeSave(remoteDoc);
+        /* backup complet doar o dată la 30 de minute (nu la fiecare salvare — erau peste 1.800 de copii) */
+        let backupKey = '';
+        if(!state.lastBackupTs || Date.now() - state.lastBackupTs > 30*60*1000){
+          setCloudIndicator('is-saving', 'Cloud: creez backup...');
+          backupKey = await backupRemotePlanBeforeSave(remoteDoc);
+          state.lastBackupTs = Date.now();
+        }
         state.updatedAt = nextUpdatedAt;
         setCloudIndicator('is-saving', 'Cloud: salvez...');
         await writeDocumentCompat(DOC_KEY, payload);
         rememberCloudDocumentStats({ content: payload, updated_at: state.updatedAt }, 'saved');
+        try{
+          const chk2 = await state.supabase.from('rf_documents').select('updated_at').eq('doc_key', DOC_KEY).maybeSingle();
+          state.lastSavedDbAt = chk2 && chk2.data ? chk2.data.updated_at : '';
+          state.lastSavedDoc = { doc_key: DOC_KEY, content: payload, updated_at: state.lastSavedDbAt };
+        }catch(_e){ state.lastSavedDbAt = ''; state.lastSavedDoc = null; }
         if(state.planBroadcastChannel && typeof state.planBroadcastChannel.send === 'function'){
           try{
             state.planBroadcastChannel.send({
@@ -8548,8 +8588,8 @@ function addRow(){
           });
         }, { passive:true });
       }
-      window.addEventListener('pagehide', function(){ savePersistedUiState(captureUiState()); stopCollaborativeSync().catch(()=>{}); });
-      window.addEventListener('beforeunload', function(){ savePersistedUiState(captureUiState()); stopCollaborativeSync().catch(()=>{}); });
+      window.addEventListener('pagehide', function(){ savePersistedUiState(captureUiState()); if(state.saveTimer){ try{ saveNow(); }catch(_e){} } stopCollaborativeSync().catch(()=>{}); });
+      window.addEventListener('beforeunload', function(event){ savePersistedUiState(captureUiState()); if(state.saveTimer){ try{ saveNow(); }catch(_e){} event.preventDefault(); event.returnValue = 'Se salvează planificarea…'; } stopCollaborativeSync().catch(()=>{}); });
       window.addEventListener('resize', function(){
         if(activePlanTooltipCell) positionPlanTooltip(activePlanTooltipCell);
         if(deliveryTooltipVisible) positionDeliveryIndicatorTooltip();
@@ -8763,7 +8803,7 @@ function addRow(){
         const machine = target.dataset.machine;
         const field = target.dataset.field;
         if(!rowId || !machine || !field) return;
-        markEdit(rowId, machine, field, target.value, { rebuild:false, save:false });
+        if(markEdit(rowId, machine, field, target.value, { rebuild:false, save:false })) target.dataset.dirty = '1';
       });
       els.planBody.addEventListener('change', function(event){
         if(!state.canEdit) return;
@@ -8774,7 +8814,8 @@ function addRow(){
         const field = target.dataset.field;
         if(!rowId || !machine || !field) return;
         if(field === 'reper') target.value = trimText(target.value).toUpperCase();
-        markEdit(rowId, machine, field, target.value, { rebuild:true, save:false });
+        const ch = markEdit(rowId, machine, field, target.value, { rebuild:false, save:false });
+        if(ch || target.dataset.dirty === '1'){ delete target.dataset.dirty; scheduleLocalRebuild(); queueSave(2500); }
       });
       els.planBody.addEventListener('keydown', function(event){
         const target = event.target;
@@ -8811,10 +8852,10 @@ function addRow(){
           const field = target.dataset.field;
           if(rowId && machine && field){
             if(field === 'reper') target.value = trimText(target.value).toUpperCase();
-            markEdit(rowId, machine, field, target.value, { rebuild:true, save:false });
-            queueSave(120);
+            const ch = markEdit(rowId, machine, field, target.value, { rebuild:false, save:false });
+            if(ch || target.dataset.dirty === '1'){ delete target.dataset.dirty; scheduleLocalRebuild(); queueSave(2500); }
           }
-          releaseCurrentCellLock({ silent:true }).catch(error => console.error('release lock', error));
+          releaseCurrentCellLock({ silent:true, skipSave:true }).catch(error => console.error('release lock', error));
         }
         requestAnimationFrame(() => {
           const active = document.activeElement;
