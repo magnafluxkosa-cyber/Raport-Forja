@@ -312,13 +312,18 @@ function applyDay(it,d,raw){const r=CFG.repere.find(x=>x.item===it);if(!r)return
 /* ---------- starea fiecărei livrări (cât de real): zale → tabelele de zale (forjat / ambalat / livrat pe transport);
    restul → Inventar prelucrări (ambalat+finite = gata, WIP+forjă = forjat) + RAPORT PM (ambalări de după inventar) ---------- */
 const ZALE=[['zale-106-1625-26','106-1625','106-1626',2200],['zale-229-6909-10','229-6909','229-6910',2200],['zale-248-2307-08','248-2307','248-2308',1650],['zale-378-8241-42','378-8241','378-8242',1650],['zale-417-3595-96','417-3595','417-3596',2200],['zale-418-2091-92','418-2091','418-2092',1650],['zale-503-0761-62','503-0761','503-0762',1210],['zale-9k-6628-29','9K-6628','9K-6629',3600]];
-let ZD=null,PM=null,STL=0;
+let ZD=null,PM=null,FJ=null,STL=0;let FPOOL=new Map();
 const addDays=(d,n)=>{const t=new Date(d+'T12:00:00Z');t.setUTCDate(t.getUTCDate()+n);return t.toISOString().slice(0,10);};
 const dmy2iso=x=>{const m=String(x||'').trim().match(/^(\d{1,2})[.\/-](\d{1,2})[.\/-](\d{4})$/);return m?m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0'):'';};
 const wkOfIso=d=>{const y=isoOf(new Date(d+'T12:00:00'));return wkKey(y.y,y.w);};
-async function loadStare(){if(STL&&Date.now()-STL<180000)return;STL=Date.now();
- const zs=await Promise.all(ZALE.map(z=>getDoc(z[0]).catch(()=>null)));const M=new Map();ZALE.forEach((z,i)=>M.set(z[0],{rows:(zs[i]&&zs[i].rows)||[],at:LOADED[z[0]]||''}));ZD=M;
- try{const pm=await getDoc('raport-pm-raport-start-zero-v2');PM=((pm&&pm.rows)||[]).map(r=>r&&r.values||[]).filter(v=>/AMBALARE/i.test(String(v[1]||''))).map(v=>({d:dmy2iso(v[0]),pn:String(v[3]||''),q:+v[7]||0})).filter(x=>x.d&&x.q);}catch(e){PM=PM||[];}
+async function loadStare(){if(STL&&Date.now()-STL<300000)return;STL=Date.now();
+ const Y=new Date().getFullYear();
+ const [zs,pk,fj]=await Promise.all([Promise.all(ZALE.map(z=>getDoc(z[0]).catch(()=>null))),Promise.all(ZALE.map(z=>getDoc('ambalare-'+z[0].slice(5)).catch(()=>null))),Promise.all([Y-1,Y].map(y=>getDoc('forjate:'+y).catch(()=>null)))]);
+ const M=new Map();ZALE.forEach((z,i)=>{/* ambalat pe transport, direct din foaia de ambalare (la zi) */const pkm=pk[i]&&Array.isArray(pk[i].rows)?new Map():null;if(pkm)pk[i].rows.forEach(x=>{const k=String(x.nr_transport||'').trim()+'|'+nk(x.reper);pkm.set(k,(pkm.get(k)||0)+(pnum(x.buc)));});
+  M.set(z[0],{rows:(zs[i]&&zs[i].rows)||[],at:LOADED[z[0]]||'',pk:pkm});});ZD=M;
+ /* forjate (rapoarte de secție): reper, data, bucăți, când au fost introduse */
+ FJ=fj.flatMap(d=>(d&&d.rows)||[]).map(x=>({d:dmy2iso(x.data),rep:nk(x.reper),buc:pnum(x.buc_realizate),at:x.created_at||''})).filter(x=>x.d&&x.buc);
+ try{const pm=await getDoc('raport-pm-raport-start-zero-v2');PM=((pm&&pm.rows)||[]).map(r=>r&&r.values||[]).map(v=>({d:dmy2iso(v[0]),pr:String(v[1]||''),pn:String(v[3]||''),q:+v[7]||0})).filter(x=>x.d&&x.q&&(/AMBALARE/i.test(x.pr)||/OP\s*10/i.test(x.pr))).map(x=>({...x,amb:/AMBALARE/i.test(x.pr)}));}catch(e){PM=PM||[];}
  try{KAD.prel=await getDoc('inventar-prelucrari')||KAD.prel;}catch(e){}}
 function zaleOf(r){const ns=[r.item,...(r.alias||[])].map(nk);for(const z of ZALE)for(const sd of [1,2]){const p=nk(z[sd]);if(ns.some(n=>n.startsWith(p)))return {z,f:sd===1?'2307':'2308',part:z[sd]};}return null;}
 const STOPT=new Set(['FLANSA','NEZINCAT','MAXIP','PPAP','ZINCAT']);
@@ -329,11 +334,19 @@ const pnum=v=>parseFloat(String(v??'').replace(/\./g,'').replace(',','.'))||0;
 /* ents: livrările reperului în ordine cronologică [{d,v,wk}] → {data: {st,tip}} ; st: liv / gata / forj / nu */
 function stareFor(r,ents,TD){const res={};const z=zaleOf(r);
  if(z&&ZD){const D=ZD.get(z.z[0]);const T=z.z[3],f=z.f;
-  const rs=(D?D.rows:[]).slice().sort((a,b)=>(parseFloat(a.nr_transport)||0)-(parseFloat(b.nr_transport)||0)).map(x=>{const dt=dmy2iso(x.data_livrare_actualizata)||dmy2iso(x.data_livrarii);const lv=x['livrat_'+f];const liv=lv===true||lv==='true'||lv===1;const fo=pnum(x['forjat_'+f]),am=pnum(x['ambalat_'+f]);
-   return {dt,wk:dt?wkOfIso(dt):'',st:liv?'liv':am>=T?'gata':fo>=T?'forj':'nu',fo,am,tr:x.nr_transport,used:false};});
+  const pn=nk(z.part);
+  const rs=(D?D.rows:[]).slice().sort((a,b)=>(parseFloat(a.nr_transport)||0)-(parseFloat(b.nr_transport)||0)).map(x=>{const dt=dmy2iso(x.data_livrare_actualizata)||dmy2iso(x.data_livrarii);const lv=x['livrat_'+f];const liv=lv===true||lv==='true'||lv===1;let fo=pnum(x['forjat_'+f]),am=pnum(x['ambalat_'+f]);
+   if(D&&D.pk){const k=String(x.nr_transport||'').trim()+'|'+pn;am=D.pk.get(k)||0;}fo=Math.max(fo,am);
+   return {dt,wk:dt?wkOfIso(dt):'',liv,fo,am,tr:x.nr_transport,used:false};});
+  /* forjat după ultima salvare a tabelului de zale (din Forjate) → umple transporturile nelivrate la rând, ca în tabel */
+  let extra=0;const sAt=D&&D.at?new Date(D.at):null;if(FJ&&sAt){const sD=D.at.slice(0,10);FJ.forEach(x=>{if(x.rep!==pn)return;if(x.at?new Date(x.at)>sAt:x.d>sD)extra+=x.buc;});}
+  {const mL=rs.filter(x=>x.liv).reduce((m,x)=>Math.max(m,parseFloat(x.tr)||0),0),o60=addDays(TD,-60);let left=extra;rs.forEach(x=>{if(left<=0||x.liv||((parseFloat(x.tr)||0)<mL&&(!x.dt||x.dt<o60)))return;const add=Math.min(left,Math.max(0,T-x.fo));x.fo+=add;x.add=add;left-=add;});
+   /* mai sunt piese forjate decât transporturi în tabel → transporturi noi (încă necreate în tabel) */
+   let nn=0;while(left>0&&nn<50){const a=Math.min(T,left);rs.push({dt:'',wk:'',liv:false,fo:a,am:0,add:a,tr:'nou '+(++nn),used:false});left-=a;}}
+  rs.forEach(x=>{x.st=x.liv?'liv':x.am>=T?'gata':x.fo>=T?'forj':'nu';});
   /* rândurile vechi rămase nelivrate în urma ultimului transport livrat (ex. transport 34 din 2025, fără dată) se ignoră */
-  const trn=x=>parseFloat(x.tr)||0;const maxL=rs.filter(x=>x.st==='liv').reduce((m,x)=>Math.max(m,trn(x)),0);const old=addDays(TD,-60);
-  rs.forEach(x=>{if(x.st!=='liv'&&trn(x)<maxL&&(!x.dt||x.dt<old))x.used=true;});
+  const trn=x=>parseFloat(x.tr)||0;const maxL=rs.filter(x=>x.liv).reduce((m,x)=>Math.max(m,trn(x)),0);const old=addDays(TD,-60);
+  rs.forEach(x=>{if(!x.liv&&trn(x)<maxL&&(!x.dt||x.dt<old))x.used=true;});
   const rank={nu:0,forj:1,gata:2,liv:3};const by=['nu','forj','gata','liv'];
   /* trecut: după data livrării; de azi încolo: transporturile nelivrate la rând, în ordinea numărului (o cantitate pusă între ele ia următorul transport și restul se mută după ea) */
   ents.forEach(e=>{const need=Math.max(1,Math.ceil(e.v/T-.01));let got=[];
@@ -342,17 +355,24 @@ function stareFor(r,ents,TD){const res={};const z=zaleOf(r);
    got.forEach(x=>x.used=true);
    if(!got.length){res[e.d]=e.d<TD?{st:'',tip:'nu e în tabelul de zale '+z.part}:{st:'nu',tip:'niciun transport încă în tabelul de zale '+z.part}; return;}
    let st=by[Math.min(...got.map(x=>rank[x.st]))];if(got.length<need&&st!=='liv')st='nu';
-   res[e.d]={st,tip:'Tabel zale '+z.part+': '+got.map(x=>`transport ${x.tr}: forjat ${fmt(x.fo)}, ambalat ${fmt(x.am)}${x.st==='liv'?', livrat':''}`).join(' · ')+(got.length<need?` · lipsesc ${need-got.length} transporturi`:'')};});
+   res[e.d]={st,tip:'Tabel zale '+z.part+': '+got.map(x=>`transport ${x.tr}: forjat ${fmt(x.fo)}${x.add?` (din care ${fmt(x.add)} forjate după ultima salvare a tabelului)`:''}, ambalat ${fmt(x.am)}${x.st==='liv'?', livrat':''}`).join(' · ')+(got.length<need?` · lipsesc ${need-got.length} transporturi`:'')};});
   return res;}
  const PR=KAD.prel&&KAD.prel.months;const nm=r.prel;
  if(PR&&nm){const Ms=Object.keys(PR).filter(m=>m<=TD.slice(0,7)&&PR[m]&&PR[m].rows&&PR[m].rows[nm]).sort();const M=Ms.pop();
   if(M){const p=PR[M].rows[nm]||{};let ready=pnum(p.ambalat)+pnum(p.finite),proc=pnum(p.wip)+pnum(p.forja);const d0=M+'-01';const inv=`Inventar prelucrări ${M.slice(5)}.${M.slice(0,4)}: ambalat ${fmt(pnum(p.ambalat))}, finite ${fmt(pnum(p.finite))}, WIP ${fmt(pnum(p.wip))}, forjă ${fmt(pnum(p.forja))}`;
-   const pm=pmFor(r).filter(x=>x.d>=d0&&x.d<=TD).reduce((a,x)=>a+x.q,0);if(pm){ready+=pm;proc=Math.max(0,proc-pm);}
-   const base=inv+(pm?` · RAPORT PM: +${fmt(pm)} ambalate după inventar`:'');
+   const PMr=pmFor(r);const pm=PMr.filter(x=>x.amb&&x.d>=d0&&x.d<=TD).reduce((a,x)=>a+x.q,0);if(pm){ready+=pm;proc=Math.max(0,proc-pm);}
+   /* piese forjate încă neprelucrate: ultimul Inventar forjat + forjate de atunci − ce a intrat în prelucrare (OP10 din RAPORT PM) */
+   let fjTxt='';if(r.forj){const fk=nk(r.forj);const all=Object.values(KAD.forj||{}).flat().filter(x=>nk(x.reper)===fk);const ms=[...new Set(all.map(ymOf))].filter(m=>m&&m<=TD.slice(0,7)).sort();const fm=ms.pop();
+    if(fm){const st0=all.filter(x=>ymOf(x)===fm).reduce((a,x)=>a+pnum(x.stocFinal),0);const fd=fm+'-01';const fk2=r.forj.split('/')[0];const fkn=nk(fk2);
+     const fo=(FJ||[]).filter(x=>(x.rep===fk||x.rep===fkn||(fk.length>=6&&x.rep.startsWith(fkn)))&&x.d>=fd&&x.d<=TD).reduce((a,x)=>a+x.buc,0);
+     const op=PMr.filter(x=>!x.amb&&x.d>=fd&&x.d<=TD).reduce((a,x)=>a+x.q,0);const fs=Math.max(0,st0+fo-op);
+     if(!FPOOL.has(fk))FPOOL.set(fk,fs);proc+=0;fjTxt=` · forjat neprelucrat ≈ ${fmt(fs)} (Inventar forjat ${fm.slice(5)}.${fm.slice(0,4)} ${fmt(st0)} + forjate ${fmt(fo)} − intrate în prelucrare ${fmt(op)})`;r.__fk=fk;}}
+   const base=inv+(pm?` · RAPORT PM: +${fmt(pm)} ambalate după inventar`:'')+fjTxt;
    ents.forEach(e=>{if(e.d<TD){if(e.d>=d0){ready-=e.v;if(ready<0){proc=Math.max(0,proc+ready);ready=0;}}res[e.d]={st:'liv',tip:'dată trecută → scăzut din stoc (considerat livrat)'};return;}
     const r0=ready,p0=proc;if(ready>=e.v){ready-=e.v;res[e.d]={st:'gata',tip:`acoperit din ambalat/finite (rămân ${fmt(ready)}) · ${base}`};}
-    else{const need=e.v-ready;ready=0;if(proc>=need){proc-=need;res[e.d]={st:'forj',tip:`${fmt(r0)} gata + ${fmt(need)} din WIP/forjă (de prelucrat) · ${base}`};}
-     else{proc=0;res[e.d]={st:'nu',tip:`lipsesc ${fmt(need-p0)} buc (gata ${fmt(r0)}, WIP/forjă ${fmt(p0)}) · ${base}`};}}});
+    else{let need=e.v-ready;ready=0;const fp=r.__fk&&FPOOL.has(r.__fk)?FPOOL.get(r.__fk):0;
+     if(proc+fp>=need){const a=Math.min(proc,need);proc-=a;need-=a;if(need>0)FPOOL.set(r.__fk,fp-need);res[e.d]={st:'forj',tip:`${fmt(r0)} gata + ${fmt(e.v-r0)} din WIP / forjat neprelucrat · ${base}`};}
+     else{proc=0;if(r.__fk)FPOOL.set(r.__fk,0);res[e.d]={st:'nu',tip:`lipsesc ${fmt(need-p0-fp)} buc (gata ${fmt(r0)}, WIP ${fmt(p0)}, forjat ${fmt(fp)}) · ${base}`};}}});
    return res;}}
  ents.forEach(e=>{res[e.d]=e.d<TD?{st:'',tip:'fără sursă de stoc (nu e în tabelele de zale / Inventar prelucrări)'}:{st:'nu',tip:'fără sursă de stoc (nu e în tabelele de zale / Inventar prelucrări)'};});return res;}
 /* sărbători legale în România (Paștele și Rusaliile ortodoxe calculate) */
@@ -362,11 +382,11 @@ const SARB=(()=>{const M=new Map();const iso=(y,m,d)=>y+'-'+String(m).padStart(2
   const jul=new Date(Date.UTC(y,mo-1,da+13,12));const P=jul.toISOString().slice(0,10);
   [[1,1,'Anul Nou'],[1,2,'Anul Nou'],[1,6,'Boboteaza'],[1,7,'Sf. Ioan'],[1,24,'Ziua Unirii'],[5,1,'Ziua Muncii'],[6,1,'Ziua Copilului'],[8,15,'Adormirea Maicii Domnului'],[11,30,'Sf. Andrei'],[12,1,'Ziua Națională'],[12,25,'Crăciunul'],[12,26,'Crăciunul']].forEach(([m,dd,n])=>M.set(iso(y,m,dd),n));
   M.set(plus(P,-2),'Vinerea Mare');M.set(P,'Paștele');M.set(plus(P,1),'Paștele');M.set(plus(P,49),'Rusaliile');M.set(plus(P,50),(M.get(plus(P,50))?M.get(plus(P,50))+' + ':'')+'Rusaliile');});return M;})();
-function renderCerZile(){if(!ZD||Date.now()-STL>180000)loadStare().then(()=>{if(TAB==='cer'&&cerFilter.zile)softRender();});const ys=yearsSel();const W=ALLW.filter(w=>ys.includes(w.y));const nw=new Date();const TD=nw.getFullYear()+'-'+String(nw.getMonth()+1).padStart(2,'0')+'-'+String(nw.getDate()).padStart(2,'0');
+function renderCerZile(){if(!ZD||Date.now()-STL>300000)loadStare().then(()=>{if(TAB==='cer'&&cerFilter.zile)softRender();});const ys=yearsSel();const W=ALLW.filter(w=>ys.includes(w.y));const nw=new Date();const TD=nw.getFullYear()+'-'+String(nw.getMonth()+1).padStart(2,'0')+'-'+String(nw.getDate()).padStart(2,'0');
  const reps=CFG.repere.filter(r=>(!cerFilter.cli||r.client===cerFilter.cli)&&(!cerFilter.doar||W.some(w=>pcs(r.item,w.k)||Object.keys(dayPlace(r,w).out).length)||CER.show&&CER.show.includes(r.item))).sort((a,b)=>a.client.localeCompare(b.client)||a.item.localeCompare(b.item));
  const PL=new Map(reps.map(r=>[r.item,W.map(w=>dayPlace(r,w))]));const used=new Set();PL.forEach(a=>a.forEach(p=>Object.keys(p.out).forEach(d=>used.add(d))));
  const COLS=[];W.forEach((w,wi)=>daysOf(w).forEach((d,i)=>{COLS.push({w,wi,d,i,first:i===0,we:i>4,hol:SARB.get(d)||''});}));
- const CC=new Map();const dec=+CFG.decalaj||0;const STA=new Map();
+ const CC=new Map();const dec=+CFG.decalaj||0;const STA=new Map();FPOOL=new Map();
  const stOf=(r,w,e,d)=>{if(!STA.has(r.item)){const ents=[];ALLW.forEach(ww=>{const p=dayPlace(r,ww);Object.keys(p.out).sort().forEach(dd=>{if(p.out[dd].v)ents.push({d:dd,v:p.out[dd].v,wk:ww.k});});});STA.set(r.item,ZD?stareFor(r,ents,TD):{});}
   const x=STA.get(r.item)[d]||{st:'',tip:''};let st=x.st;
   if(st==='nu'){const g=r.grupa;if(g){if(!CC.has(g))CC.set(g,calc(g));const S=CC.get(g).S[WIDX.get(w.k)-dec];if(S!=null&&S<0)st='mat';}}
