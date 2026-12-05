@@ -108,7 +108,7 @@
         subTratamentTermic: [],
         subCalitate: ['magnaflux','rebut'],
         subProblemeImbunatatire: ['probleme-raportate','urmarire-actiuni-progres','imbunatatire-continua','investitii'],
-        subPlanificari: ['planificare-forja','comenzi-livrare','mrc-necesar-otel','mrc-comenzi-otel','mrc-comenzi-saptamanale']
+        subPlanificari: ['planificare-forja','comenzi-livrare','comenzi-otel']
       };
 
       function getConfig(){
