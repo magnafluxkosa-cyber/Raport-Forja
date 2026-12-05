@@ -1,7 +1,7 @@
 (function(){
   const STYLE_ID = 'kad-global-logo-style';
   const LOGO_CLASS = 'kad-inline-logo';
-  const LOGO_SRC = './kad-forge-logo.jpeg';
+  const LOGO_SRC = './kad-logo.png?v=20261205';
 
   function hostAlreadyBranded(host){
     const text = (host && host.textContent ? host.textContent : '').replace(/\s+/g, ' ').trim().toUpperCase();
@@ -75,7 +75,7 @@
       .${LOGO_CLASS} img{
         width:100%;
         height:100%;
-        object-fit:cover;
+        object-fit:contain;
         display:block;
       }
       .${LOGO_CLASS} .kad-inline-wordmark{
