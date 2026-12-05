@@ -26,7 +26,7 @@
     const word = document.createElement('div');
     word.className = 'kad-inline-wordmark';
     const wimg = document.createElement('img');
-    wimg.src = './kad-wordmark.png?v=20261205d';
+    wimg.src = './kad-wordmark.png?v=20261206a';
     wimg.alt = 'K.A.D SYSTEM';
     wimg.className = 'kad-inline-wordimg';
     wimg.decoding = 'async';
