@@ -4093,6 +4093,47 @@ function getDefaultPermissions(role){
           groups.sort((a,b) => String(a.monthIso).localeCompare(String(b.monthIso), 'ro', { sensitivity:'base' }));
           const firstGroup = groups[0];
           if(!firstGroup) return;
+          /* repere fără număr de transport (Mahle, inele, flanșe …): nu avem livrările reale, așa că fiecare lună pornește
+             de la ultimul inventar forjat dinaintea ei (stoc real) + ce s-a forjat / e planificat după el;
+             comenzile acoperite = toate comenzile de după acel inventar până la luna respectivă inclusiv */
+          const tracked = groups.some(g => (g.orders || []).some(o => trimText(o && o.nrTransport)));
+          if(!tracked){
+            const items = byReper[firstGroup.reperKey] || [];
+            groups.forEach(group => {
+              const monthStartIso = group.monthIso + '-01';
+              const monthEndIso = endOfMonthIso(group.an, group.lunaNum);
+              const snap = findInventarForjatSnapshot(group.reper, monthStartIso);
+              const snapEnd = trimText(snap && snap.endIso);
+              const snapQty = Math.max(0, Math.round(toNumber(snap && snap.qty)));
+              const snapMonth = snapEnd ? snapEnd.slice(0,7) : '';
+              const required = groups.filter(g => (!snapMonth || g.monthIso > snapMonth) && g.monthIso <= group.monthIso)
+                .reduce((a,g) => a + Math.max(0, Math.round(toNumber(g.requiredQty))), 0);
+              const effectiveRequiredQty = Math.max(0, Math.round(toNumber(group.requiredQty)));
+              if(required <= 0 || effectiveRequiredQty <= 0) return;
+              const after = items.filter(it => !snapEnd || it.rowIso > snapEnd);
+              let avail = snapQty, markerItem = null, readyFromStock = false, before = snapQty, afterQty = snapQty, used = 0;
+              if(avail >= required){
+                readyFromStock = true;
+                markerItem = after.find(it => it.rowIso >= monthStartIso) || after[0] || null;
+              }else{
+                for(const it of after){
+                  const prev = avail; avail += Math.max(0, Math.round(toNumber(it && it.qty)));
+                  if(avail >= required){ markerItem = it; before = prev; afterQty = avail; used = Math.min(Math.max(0, Math.round(toNumber(it.qty))), required - prev); break; }
+                }
+              }
+              if(!markerItem || markerItem.rowIso > monthEndIso) return;
+              const cellKey = cellCalcKey(markerItem.rowId, markerItem.machine);
+              (state.deliveryReadyByCell[cellKey] = state.deliveryReadyByCell[cellKey] || []).push({
+                monthIso: group.monthIso, reper: group.reper, reperKey: group.reperKey, machine: markerItem.machine,
+                readyDateIso: markerItem.rowIso, requiredQty: effectiveRequiredQty, snapshotQty: snapQty, snapshotEndIso: snapEnd,
+                sourceType: readyFromStock ? 'stoc' : markerItem.sourceType, readyFromStock,
+                availableBeforeCell: before, availableAfterCell: afterQty, usedFromCell: used,
+                remainingAfterReady: Math.max(0, afterQty - required), remainingByDelivery: Math.max(0, afterQty - required),
+                isMonthlyCoverage: true
+              });
+            });
+            return;
+          }
           const snapshotMonthStartIso = firstGroup.monthIso + '-01';
           const opening = calculateNetOpeningForReper(firstGroup.reper, snapshotMonthStartIso, contributionRows);
           const snapshot = opening.snapshot;
