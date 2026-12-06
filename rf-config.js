@@ -3666,17 +3666,18 @@ async function applyDomPermissions(pageKey, root, options) {
   function setReadonlyState(el, editable) {
     if (!el) return;
     if (el.matches('input, textarea')) {
+      /* schimbăm doar ce diferă: setarea aceleiași valori pe mii de câmpuri forța redesenarea întregii pagini */
       if (editable) {
-        el.removeAttribute('readonly');
-        if (el.type !== 'file') el.disabled = false;
+        if (el.hasAttribute('readonly')) el.removeAttribute('readonly');
+        if (el.type !== 'file' && el.disabled) el.disabled = false;
       } else {
-        el.setAttribute('readonly', 'readonly');
-        if (el.type === 'file') el.disabled = true;
+        if (!el.hasAttribute('readonly')) el.setAttribute('readonly', 'readonly');
+        if (el.type === 'file' && !el.disabled) el.disabled = true;
       }
       return;
     }
     if (el.matches('select')) {
-      el.disabled = !editable;
+      if (el.disabled !== !editable) el.disabled = !editable;
       return;
     }
     if (el.hasAttribute('contenteditable')) {
@@ -3714,7 +3715,7 @@ async function applyDomPermissions(pageKey, root, options) {
         continue;
       }
       if (el.matches('button, a, [role="button"], input[type="button"], input[type="submit"], input[type="file"]')) {
-        if ('disabled' in el) el.disabled = controlAccess.can_use !== true;
+        if ('disabled' in el && el.disabled !== (controlAccess.can_use !== true)) el.disabled = controlAccess.can_use !== true;
       }
       if (el.matches('input, select, textarea, [contenteditable]')) {
         setReadonlyState(el, controlAccess.can_edit === true || controlKey === 'rows.filter');

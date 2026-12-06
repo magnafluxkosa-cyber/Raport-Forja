@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Planificare Forjă - K.A.D</title>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="./rf-config.js?v=20261206-back"></script>
+  <script src="./rf-config.js?v=20261206-perf"></script>
   <script src="./auth-common.js?v=20261201-admin"></script>
   <script src="./plan-cell-notes.js?v=20261120-notes"></script>
   <style>
@@ -1886,17 +1886,18 @@ body.pf-table-only #pfTableOnlyExit{display:inline-flex;position:fixed;bottom:16
     function applyCellLockUi(){
       if(!els.planBody) return;
       const inputs = els.planBody.querySelectorAll('.cell-input[data-row-id][data-machine][data-field]');
+      const wantRo = !state.canEdit;
       inputs.forEach(input => {
-        input.disabled = false;
-        input.readOnly = !state.canEdit;
-        input.classList.remove('cell-locked-other');
-        const td = input.closest('td');
+        /* schimbăm doar ce e diferit: orice setare pe ~10.000 de câmpuri forța browserul să recalculeze tot tabelul */
+        if(input.disabled) input.disabled = false;
+        if(input.readOnly !== wantRo && document.activeElement !== input) input.readOnly = wantRo;
+        if(input.classList.contains('cell-locked-other')) input.classList.remove('cell-locked-other');
+        const td = input.parentElement;
         if(td){
-          td.classList.remove('cell-locked');
-          td.removeAttribute('data-lock-message');
-          td.removeAttribute('title');
+          if(td.classList.contains('cell-locked')) td.classList.remove('cell-locked');
+          if(td.hasAttribute('data-lock-message')) td.removeAttribute('data-lock-message');
         }
-        input.removeAttribute('title');
+        if(input.hasAttribute('title')) input.removeAttribute('title');
       });
       updateRowActionUi();
     }
@@ -2867,6 +2868,9 @@ function getDefaultPermissions(role){
       });
       Object.keys(state.helperMaps.forjaByReper || {}).forEach(key => { if(key) repSet.add(key); });
       Object.keys(state.helperMaps.debitByReper || {}).forEach(key => { if(key) repSet.add(key); });
+      const sig = Array.from(repSet).sort().join('\n');
+      if(sig === state.repereListSig) return;
+      state.repereListSig = sig;
       els.repereList.innerHTML = Array.from(repSet).sort((a,b) => a.localeCompare(b, 'ro', { sensitivity:'base' }))
         .map(reper => '<option value="' + escapeHtml(reper) + '"></option>').join('');
     }
@@ -6386,6 +6390,53 @@ function getDefaultPermissions(role){
       });
       planCellNotesUi.apply();
     }
+    /* redesenare rapidă: înlocuim doar rândurile care s-au schimbat (restul tabelului rămâne neatins) */
+    function patchPlanBodyRows(rows, rowHtml){
+      const prev = state.renderedRowHtml;
+      if(!Array.isArray(prev) || prev.length !== rows.length || rowHtml.length !== rows.length) return false;
+      const trs = els.planBody ? els.planBody.children : null;
+      if(!trs || trs.length !== rows.length) return false;
+      for(let i = 0; i < rows.length; i += 1){
+        if(prev[i][0] !== String(rows[i] && rows[i].id)) return false;
+      }
+      const changed = [];
+      for(let i = 0; i < rows.length; i += 1){
+        if(prev[i][1] !== rowHtml[i]) changed.push(i);
+      }
+      if(changed.length > 250) return false;
+      const tpl = document.createElement('tbody');
+      changed.forEach(i => {
+        tpl.innerHTML = rowHtml[i];
+        const fresh = tpl.firstElementChild;
+        const old = trs[i];
+        if(!fresh || !old) return;
+        const act = document.activeElement;
+        if(act && old.contains(act) && act.classList && act.classList.contains('cell-input')){
+          /* rândul cu celula în care scrii: actualizăm doar atributele/clasele, fără să stricăm focusul */
+          syncRowInPlace(old, fresh, act);
+        }else{
+          old.replaceWith(fresh);
+        }
+        prev[i][1] = rowHtml[i];
+      });
+      return true;
+    }
+    function syncRowInPlace(oldTr, newTr, activeInput){
+      oldTr.className = newTr.className;
+      const oc = oldTr.children, nc = newTr.children;
+      if(oc.length !== nc.length){ return; }
+      for(let j = 0; j < nc.length; j += 1){
+        const o = oc[j], n = nc[j];
+        if(o.contains(activeInput)){
+          Array.from(o.attributes).forEach(a => { if(!n.hasAttribute(a.name)) o.removeAttribute(a.name); });
+          Array.from(n.attributes).forEach(a => { if(o.getAttribute(a.name) !== a.value) o.setAttribute(a.name, a.value); });
+          const ni = n.querySelector('input.cell-input');
+          if(ni) activeInput.className = ni.className;
+        }else if(o.outerHTML !== n.outerHTML){
+          o.replaceWith(n.cloneNode(true));
+        }
+      }
+    }
     function renderTable(preserveUi){
       const overrideUiState = state.pendingUiStateOverride ? normalizeUiStateSnap(state.pendingUiStateOverride) : null;
       state.pendingUiStateOverride = null;
@@ -6461,8 +6512,8 @@ function getDefaultPermissions(role){
             const hideReperDuplicate = !!(mask.hideReper && !readyItems.length);
             const hidePlanDuplicate = !!mask.hidePlan;
             return `
-              <td class="slot-reper ${tdReperClass}${slotCoveredClass}"${tooltipAttrs}><input class="cell-input left${hideReperDuplicate ? ' dup-hidden' : ''}" list="repereList" data-row-id="${escapeHtml(row.id)}" data-machine="${escapeHtml(machine)}" data-field="reper" value="${escapeHtml(slot.reper)}"${readOnly}></td>
-              <td class="slot-plan ${tdPlanClass}"${tooltipAttrs}><input class="cell-input${hidePlanDuplicate ? ' dup-hidden' : ''}" type="number" min="0" step="1" data-row-id="${escapeHtml(row.id)}" data-machine="${escapeHtml(machine)}" data-field="planificat" value="${escapeHtml(planDisplay)}"${readOnly}></td>
+              <td class="slot-reper ${tdReperClass}${slotCoveredClass}"${tooltipAttrs}><input data-rf-skip="1" class="cell-input left${hideReperDuplicate ? ' dup-hidden' : ''}" list="repereList" data-row-id="${escapeHtml(row.id)}" data-machine="${escapeHtml(machine)}" data-field="reper" value="${escapeHtml(slot.reper)}"${readOnly}></td>
+              <td class="slot-plan ${tdPlanClass}"${tooltipAttrs}><input data-rf-skip="1" class="cell-input${hidePlanDuplicate ? ' dup-hidden' : ''}" type="number" min="0" step="1" data-row-id="${escapeHtml(row.id)}" data-machine="${escapeHtml(machine)}" data-field="planificat" value="${escapeHtml(planDisplay)}"${readOnly}></td>
               <td class="slot-real group-end${fiseForCell.length ? ' has-fisa' : ''}"${problemeTooltipAttrs}${fisaCellAttrs}><div class="readonly ${realized.source === 'live' ? 'live' : 'seed'} ${realizedClass}${fisaTriggerClass}"${fisaTriggerAttrs}>${escapeHtml(realizedDisplay)}</div></td>
             `;
           }).join('');
@@ -6482,7 +6533,25 @@ function getDefaultPermissions(role){
           </tr>`);
         }
       });
+      if(preserveUi && !overrideUiState && patchPlanBodyRows(rows, rowHtml)){
+        renderCellAnnotations();
+        const keepSel = getSelectedCellKeySet();
+        decorateSelectablePlanCells();
+        if(keepSel.size){
+          const ms = ensureMultiSelectCache();
+          ms.selectedKeys = new Set();
+          setSelectedCellKeySet(keepSel);
+        }
+        const act = document.activeElement;
+        if(uiState && uiState.activeCell && !(act && act.classList && act.classList.contains('cell-input') && els.planBody.contains(act))) restoreUiState(uiState);
+        syncSelectedRowUi();
+        requestAnimationFrame(() => {
+          try{ applyCellLockUi(); }catch(error){ console.error('renderTable.applyCellLockUi', error); }
+        });
+        return;
+      }
       els.planBody.innerHTML = rowHtml.join('');
+      state.renderedRowHtml = rows.map((row, i) => [String(row && row.id), rowHtml[i]]);
       renderCellAnnotations();
       decorateSelectablePlanCells();
       clearMultiCellSelection();
