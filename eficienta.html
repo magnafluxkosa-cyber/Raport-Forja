@@ -170,11 +170,11 @@
       <div class="filters-left">
         <div class="field">
           <label for="selAn">An</label>
-          <select id="selAn"></select>
+          <select id="selAn" data-rf-skip="1"></select>
         </div>
         <div class="field">
           <label for="selLuna">Lună</label>
-          <select id="selLuna"></select>
+          <select id="selLuna" data-rf-skip="1"></select>
         </div>
         <div class="field">
           <label>&nbsp;</label>
@@ -699,6 +699,41 @@ async function fetchDocsForPrefs(){
   const exactDocs = await queryDocsByExactKeys(exactKeys);
   return mergeDocLists(exactDocs, prefixDocs);
 }
+/* Doar perioada aleasă: serverul trimite numai rândurile din luna selectată (rf_documents_month). */
+const PERIOD_CACHE = new Map();
+function selectedPeriod(){
+  const now = new Date();
+  const year = Number(state.filter.an) || now.getFullYear();
+  const idx = MONTHS.indexOf(String(state.filter.luna || ''));
+  return { year, month: idx >= 0 ? idx + 1 : null };
+}
+async function fetchAvailableYears(){
+  if (state.availableYears) return state.availableYears;
+  const years = new Set();
+  try{
+    const lists = await Promise.all(['forjate:', 'magnaflux:', 'rebut-pm:', 'probleme-raportate:'].map(prefix =>
+      state.supa.from(DOC_TABLE).select('doc_key').ilike('doc_key', prefix + '%').then(r => r.data || [], () => [])));
+    lists.flat().forEach(r => { const m = String(r.doc_key || '').match(/:(\d{4})$/); if (m) years.add(m[1]); });
+  }catch(_e){}
+  years.add(String(new Date().getFullYear()));
+  state.availableYears = Array.from(years).sort((a,b) => Number(b) - Number(a));
+  return state.availableYears;
+}
+async function fetchDocsForPeriod(){
+  const { year, month } = selectedPeriod();
+  const cacheKey = year + '-' + (month || 'all');
+  if (PERIOD_CACHE.has(cacheKey)) return PERIOD_CACHE.get(cacheKey);
+  const keys = ['forjate:', 'magnaflux:', 'probleme-raportate:', 'rebut-pm:'].map(p => p + year)
+    .concat(DOC_PREFS.program.exact, DOC_PREFS.helper.exact);
+  let docs = null;
+  try{
+    const res = await state.supa.rpc('rf_documents_month', { p_keys: keys, p_year: year, p_month: month });
+    if (!res.error && Array.isArray(res.data)) docs = res.data;
+  }catch(_e){ docs = null; }
+  if (!docs) docs = await fetchDocsForPrefs();
+  PERIOD_CACHE.set(cacheKey, docs);
+  return docs;
+}
 function dedupeRows(rows){
   const out = [];
   const seen = new Set();
@@ -1018,6 +1053,7 @@ function buildRows(){
     row => `${formatDate(row.date)}|${row.equipment}|${row.shift}|${row.minutes ?? ''}|${row.label || ''}|${buildRawRowSignature(row)}`
   );
   const allYears = Array.from(new Set([].concat(
+    state.availableYears || [],
     forjateRaw.map(r => String(r.date.getFullYear())),
     magna.map(r => r.an),
     pm.map(r => r.an),
@@ -1035,7 +1071,7 @@ function buildRows(){
     programRows.filter(r => String(r.date.getFullYear())===selectedYear).map(r => MONTHS[r.date.getMonth()]),
     problemeRows.filter(r => String(r.date.getFullYear())===selectedYear).map(r => MONTHS[r.date.getMonth()])
   ).filter(Boolean));
-  if(state.filter.luna !== 'toate' && state.filter.luna && !monthsForYear.has(state.filter.luna)) state.filter.luna = 'toate';
+  void monthsForYear; /* luna aleasă rămâne aleasă chiar dacă nu are date (nu mai trecem pe „toate lunile”) */
 
   const selectedForjate = forjateRaw.filter(r => String(r.date.getFullYear())===selectedYear && monthOk(MONTHS[r.date.getMonth()]));
   const selectedMagna = magna.filter(r => String(r.an)===selectedYear && monthOk(r.luna));
@@ -1510,7 +1546,7 @@ async function exportExcel(){
 async function loadAll(){
   setCloud('se încarcă...');
   els.helperText.textContent = 'Se încarcă datele din cloud…';
-  const docs = await fetchDocsForPrefs();
+  const [docs] = await Promise.all([fetchDocsForPeriod(), fetchAvailableYears()]);
 
   let forjateDocs = selectPreferredDocs(docs, DOC_PREFS.forjate);
   let helperDocs = selectPreferredDocs(docs, DOC_PREFS.helper);
@@ -1562,8 +1598,8 @@ async function initAuth(){
   state.supa = window.ERPAuth.getSupabaseClient();
 }
 function bindEvents(){
-  els.selAn.addEventListener('change', () => { state.filter.an = String(els.selAn.value || ''); saveFilters(); buildRows(); render(); });
-  els.selLuna.addEventListener('change', () => { state.filter.luna = String(els.selLuna.value || 'toate'); saveFilters(); buildRows(); render(); });
+  els.selAn.addEventListener('change', () => { state.filter.an = String(els.selAn.value || ''); saveFilters(); loadAll().catch(err => console.error(err)); });
+  els.selLuna.addEventListener('change', () => { state.filter.luna = String(els.selLuna.value || 'toate'); saveFilters(); loadAll().catch(err => console.error(err)); });
   els.btnReset.addEventListener('click', () => { state.filter.an = state.years[0] || String(new Date().getFullYear()); state.filter.luna = 'toate'; saveFilters(); buildRows(); render(); });
   els.btnRefresh.addEventListener('click', () => { loadAll().catch(err => { console.error(err); alert('Nu am putut reîncărca datele.'); }); });
   els.btnExport.addEventListener('click', exportExcel);
@@ -1571,6 +1607,7 @@ function bindEvents(){
 async function boot(){
   try{
     loadFilters();
+    { const now = new Date(); state.filter.an = String(now.getFullYear()); state.filter.luna = MONTHS[now.getMonth()]; }
     bindEvents();
     try{ if(window.KADLogo && typeof window.KADLogo.mount === 'function'){ window.KADLogo.mount('#logoHost', { compact:false, wordmark:true, height:56 }); } }catch(_e){}
     await initAuth();
