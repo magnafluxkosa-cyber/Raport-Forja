@@ -1,6 +1,6 @@
 (function(){
   const MOBILE_WIDTH = 900;
-  const CSS_HREF = './mobile-erp.css?v=20261206p';
+  const CSS_HREF = './mobile-erp.css?v=20261206s';
 
   function isMobileViewport(){
     return window.innerWidth <= MOBILE_WIDTH || (window.matchMedia && window.matchMedia('(pointer:coarse) and (max-width: 1024px)').matches);
@@ -109,12 +109,52 @@
     document.body.appendChild(bar);
   }
 
+  /* pe telefon pagina se derulează ca o aplicație: casetele cu înălțime fixă (tabele cu scroll intern) cresc la conținut,
+     barele lipite sus se derulează odată cu pagina (în modul culcat nu mai blochează ecranul) */
+  function imp(el, prop, val){ try{ el.style.setProperty(prop, val, 'important'); }catch(_e){} }
+  function phoneFlow(){
+    if(!document.body || !document.body.classList.contains('rf-phone')) return;
+    const vh = window.innerHeight || 600;
+    /* pagina întreagă se derulează (unele pagini sunt blocate pe înălțimea ecranului cu derulare doar în tabel) */
+    [document.documentElement, document.body].forEach((el) => { imp(el,'height','auto'); imp(el,'min-height','100%'); imp(el,'max-height','none'); imp(el,'overflow-y','auto'); });
+    document.querySelectorAll('div,section,main,header,nav,aside,form,article,ul').forEach((el) => {
+      if(el.id === 'rfPhoneBar' || el.closest('#rfPhoneBar,#kadNavShellRoot,dialog,.modal,.pm-modal,[role="dialog"],.kad-global-fav-bar')) return;
+      let cs; try{ cs = window.getComputedStyle(el); }catch(_e){ return; }
+      if(cs.display === 'none') return;
+      const oy = cs.overflowY;
+      const fixedH = el.clientHeight > 0 && Math.abs(el.clientHeight - vh) < 4;
+      const tall = el.clientHeight > 150 && el.scrollHeight > el.clientHeight + 20;
+      const scroller = (oy === 'auto' || oy === 'scroll');
+      const clipped = (oy === 'hidden' || oy === 'clip') && (tall || fixedH) && /^(DIV|SECTION|MAIN|ARTICLE|FORM)$/.test(el.tagName);
+      if(scroller || clipped || (fixedH && el.tagName !== 'NAV')){
+        el.setAttribute('data-rf-phone-flow', '1');
+        imp(el,'height','auto'); imp(el,'max-height','none'); imp(el,'min-height','0'); imp(el,'flex-basis','auto'); imp(el,'flex-shrink','0');
+        imp(el,'overflow-y','visible');
+        if(el.querySelector('table')) imp(el,'overflow-x','auto');
+      }
+      if((cs.position === 'sticky' || cs.position === 'fixed') && cs.bottom === 'auto' && !el.closest('table')){
+        const r = el.getBoundingClientRect();
+        /* doar barele late lipite sus (antete); ferestrele și meniurile plutitoare rămân cum sunt */
+        if(r.height > 0 && r.height < vh * 0.7 && r.width > window.innerWidth * 0.6 && r.top < 140 && cs.position === 'sticky'){ el.setAttribute('data-rf-phone-static','1'); imp(el,'position','relative'); imp(el,'top','auto'); }
+      }
+    });
+    /* tabelele mari strânse pe lățimea ecranului devin late (se glisează cu degetul) ca textul să rămână lizibil */
+    document.querySelectorAll('table').forEach((t) => {
+      if(t.closest('#kadNavShellRoot,dialog,.modal,#rfPhoneBar')) return;
+      const row = t.rows && (t.tHead && t.tHead.rows.length ? t.tHead.rows[t.tHead.rows.length-1] : t.rows[0]);
+      if(!row) return;
+      let cols = 0; [...row.cells].forEach((c) => { cols += c.colSpan || 1; });
+      if(cols >= 6 && t.offsetWidth < cols * 80){ imp(t,'min-width', (cols * 92) + 'px'); imp(t,'width','auto'); const p = t.parentElement; if(p) imp(p,'overflow-x','auto'); }
+    });
+  }
+
   function applyMobileClass(){
     if(!document.body) return;
     ensureMobileCssLoaded();
     document.body.classList.toggle('rf-mobile', isMobileViewport());
     document.body.classList.toggle('rf-phone', isMobileViewport() && isPhone());
     ensurePhoneBar();
+    phoneFlow();
     updateViewportVars();
     wrapFreeTables();
     prepareTables();
@@ -149,4 +189,5 @@
   }
   window.setTimeout(applyMobileClass, 400);
   window.setTimeout(applyMobileClass, 1200);
+  window.setInterval(phoneFlow, 2500);
 })();
