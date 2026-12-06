@@ -57,7 +57,53 @@
     panel.hidden = !panelOpen;
     panel.style.setProperty('display', panelOpen ? 'block' : 'none', 'important');
     launcher.setAttribute('aria-expanded', String(panelOpen));
-    if (panelOpen) document.body.append(panel); else panel.remove();
+    if (panelOpen) { document.body.append(panel); positionPanel(); } else panel.remove();
+  }
+  /* clopoțelul stă lângă butonul Dashboard (nu mai plutește peste pagină); fără buton → colțul din stânga-jos */
+  const FIXED_STYLE = 'position:fixed;left:14px;bottom:14px;right:auto;top:auto;z-index:99998;';
+  const INLINE_STYLE = 'position:relative;flex:0 0 auto;align-self:center;vertical-align:middle;margin:0 0 0 6px;z-index:2;';
+  const BASE_STYLE = 'width:32px;height:32px;min-width:32px;display:inline-grid;place-items:center;background:#173f68;color:white;padding:0;border:1px solid #ffffff99;border-radius:50%;box-shadow:0 2px 6px #10243b26;cursor:pointer;box-sizing:border-box;';
+  function findDashAnchor() {
+    const list = document.querySelectorAll('[data-kad-dash-home]');
+    for (const el of list) {
+      if (el.getAttribute('aria-hidden') === 'true') continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return el;
+    }
+    return null;
+  }
+  function placeLauncher() {
+    if (!launcher) return;
+    const anchor = findDashAnchor();
+    const logout = anchor ? null : document.querySelector('[data-kad-bell-anchor], #btnLogout');
+    const logoutOk = logout && logout.getBoundingClientRect().width > 0;
+    if (!anchor && logoutOk) {
+      if (launcher.nextElementSibling !== logout) logout.before(launcher);
+      launcher.dataset.place = 'inline';
+      launcher.style.cssText = BASE_STYLE + INLINE_STYLE.replace('margin:0 0 0 6px', 'margin:0 6px 0 0');
+    } else if (anchor) {
+      if (launcher.previousElementSibling !== anchor) anchor.after(launcher);
+      launcher.dataset.place = 'inline';
+      launcher.style.cssText = BASE_STYLE + INLINE_STYLE;
+    } else if (launcher.dataset.place !== 'inline' || !launcher.isConnected || !findDashAnchor()) {
+      if (launcher.parentElement !== document.body) document.body.append(launcher);
+      launcher.dataset.place = 'fixed';
+      launcher.style.cssText = BASE_STYLE + FIXED_STYLE;
+    }
+    if (panelOpen) positionPanel();
+  }
+  function positionPanel() {
+    if (!panel || !launcher) return;
+    const r = launcher.getBoundingClientRect();
+    const w = Math.min(460, window.innerWidth - 32);
+    let left = Math.min(window.innerWidth - w - 16, Math.max(16, r.right - w));
+    if (launcher.dataset.place === 'fixed') left = 16;
+    const below = r.bottom + 8;
+    const fitsBelow = below + 200 < window.innerHeight;
+    panel.style.left = left + 'px';
+    panel.style.right = 'auto';
+    if (fitsBelow) { panel.style.top = below + 'px'; panel.style.bottom = 'auto'; panel.style.maxHeight = 'min(80vh,' + Math.max(200, window.innerHeight - below - 16) + 'px)'; }
+    else { panel.style.top = 'auto'; panel.style.bottom = (window.innerHeight - r.top + 8) + 'px'; panel.style.maxHeight = 'min(80vh,' + Math.max(200, r.top - 24) + 'px)'; }
   }
   function element(tag, text, parent) { const el = document.createElement(tag); if (text) el.textContent = text; if (parent) parent.append(el); return el; }
   async function check() {
@@ -90,12 +136,14 @@
       const wasOpen = panelOpen;
       clear(); signature = nextSignature;
       if (!notices.length) return;
-      launcher = element('button', '', document.body);
+      launcher = element('button', '');
       launcher.type = 'button';
       launcher.title = `Notificări acțiuni (${notices.length})`;
       launcher.setAttribute('aria-label', launcher.title);
       launcher.setAttribute('aria-controls', 'kad-action-notice-panel');
-      launcher.style.cssText = 'position:fixed;right:16px;top:12px;z-index:99998;width:36px;height:36px;display:grid;place-items:center;background:#173f68;color:white;padding:0;border:1px solid #ffffff99;border-radius:50%;box-shadow:0 2px 6px #10243b26;cursor:pointer';
+      launcher.style.cssText = BASE_STYLE + FIXED_STYLE;
+      placeLauncher();
+      setTimeout(placeLauncher, 800); setTimeout(placeLauncher, 2600);
       launcher.innerHTML = '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4M12 2V1"/></svg>';
       const badge = element('span', notices.length > 99 ? '99+' : String(notices.length), launcher);
       badge.setAttribute('aria-hidden', 'true');
@@ -164,6 +212,8 @@
   }
   function start() {
     void check();
+    window.addEventListener('resize', () => { placeLauncher(); });
+    setInterval(() => { if (launcher && (launcher.dataset.place !== 'inline' || !launcher.isConnected)) placeLauncher(); }, 3000);
     setInterval(check, 60000);
     window.addEventListener('focus', check);
     window.addEventListener('online', check);
