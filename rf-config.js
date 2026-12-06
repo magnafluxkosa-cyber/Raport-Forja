@@ -5161,7 +5161,7 @@ async function applyDomPermissions(pageKey, root, options) {
   if (window.__kadActionNoticeLoader) return;
   window.__kadActionNoticeLoader = true;
   const script = document.createElement('script');
-  script.src = new URL('./kad-action-notifications-manual.js?v=20261119-manual-v3', document.currentScript?.src || location.href).href;
+  script.src = new URL('./kad-action-notifications-manual.js?v=20261206-inline', document.currentScript?.src || location.href).href;
   script.defer = true;
   script.onerror = () => { window.__kadActionNoticeLoader = false; };
   document.head.appendChild(script);
