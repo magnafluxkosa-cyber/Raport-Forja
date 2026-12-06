@@ -1130,7 +1130,7 @@ function getControlCatalogForPage(pageKey) {
   (function ensureMobileErp(){
     try{
       if (typeof document === 'undefined' || document.querySelector('script[src*="mobile-erp.js"]')) return;
-      var sc = document.createElement('script'); sc.src = './mobile-erp.js?v=20261206s'; sc.defer = true;
+      var sc = document.createElement('script'); sc.src = './mobile-erp.js?v=20261206p'; sc.defer = true;
       (document.head || document.documentElement).appendChild(sc);
     }catch(_){}
   })();
