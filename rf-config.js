@@ -4089,6 +4089,14 @@ async function applyDomPermissions(pageKey, root, options) {
         'flex:0 0 auto;align-self:center;margin:0;box-sizing:border-box;' +
       '}' +
       '.rf-dashboard-back-auto:hover{filter:brightness(.96);}' +
+      '.kad-dash-home{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;' +
+        'height:32px!important;min-height:32px!important;padding:0 12px!important;box-sizing:border-box!important;' +
+        'border:1px solid #b9cbe2!important;border-radius:10px!important;background:#ffffff!important;color:#12304f!important;' +
+        'font:700 13px/1 Arial,Helvetica,sans-serif!important;text-decoration:none!important;box-shadow:0 1px 2px rgba(16,36,59,.08)!important;' +
+        'cursor:pointer;width:auto!important;min-width:0!important;max-width:none!important;letter-spacing:0!important;text-transform:none!important;}' +
+      '.kad-dash-home:hover{background:#eef4fb!important;border-color:#8fb0d6!important;}' +
+      '.kad-dash-home[aria-hidden="true"]{display:none!important;}' +
+      '.kad-dash-home svg{width:16px;height:16px;}' +
       '.rf-dashboard-back-strip{box-sizing:border-box;width:100%;display:flex;justify-content:flex-end;align-items:center;padding:8px 14px 0 14px;position:relative;z-index:1;pointer-events:none;}' +
       '.rf-dashboard-back-strip .rf-dashboard-back-auto{pointer-events:auto;}' +
       '@media (max-width:700px){.rf-dashboard-back-auto{height:34px;min-height:34px;padding:0 10px;font-size:12px;border-radius:9px;}.rf-dashboard-back-strip{padding:8px 10px 0 10px;}}';
@@ -4134,12 +4142,36 @@ async function applyDomPermissions(pageKey, root, options) {
     return null;
   }
 
+  var KAD_DASH_HOME_SVG = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex:0 0 auto"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h5v-6h4v6h5V9.5"/></svg>';
+  function setDashHomeLook(el) {
+    if (!el || el.getAttribute('data-kad-dash-home') === '1') return;
+    el.setAttribute('data-kad-dash-home', '1');
+    el.innerHTML = KAD_DASH_HOME_SVG + '<span>Dashboard</span>';
+    if (!el.getAttribute('title')) el.setAttribute('title', 'Înapoi la Dashboard');
+    el.setAttribute('aria-label', 'Înapoi la Dashboard');
+    el.classList.add('kad-dash-home');
+  }
+  /* toate butoanele „Înapoi la Dashboard / ← Dashboard / Dashboard” arată la fel: căsuță + Dashboard */
+  function normalizeDashboardButtons() {
+    if (!document.body) return;
+    var els = document.querySelectorAll('a[href],button');
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (el.getAttribute('data-kad-dash-home') === '1') continue;
+      if (el.children.length > 2) continue;
+      var t = normalize((el.textContent || '').replace(/\s+/g, ' '));
+      if (!/^[^a-z0-9]*(inapoi (la )?)?dashboard[^a-z0-9]*$/.test(t)) continue;
+      if (!isDashboardCandidate(el)) continue;
+      setDashHomeLook(el);
+    }
+  }
   function makeAutoButton() {
     var a = document.createElement('a');
     a.className = 'rf-dashboard-back-auto';
     a.href = 'index.html';
     a.setAttribute('data-rf-dashboard-back', 'auto');
     a.textContent = 'Înapoi la Dashboard';
+    setDashHomeLook(a);
     return a;
   }
 
@@ -4192,6 +4224,7 @@ async function applyDomPermissions(pageKey, root, options) {
 
     refreshing = true;
     try {
+      try { ensureStyle(); normalizeDashboardButtons(); } catch (_) {}
       var role = await resolveRole();
       var operator = isOperatorRole(role) || isOperatorSheetPage(pageKey) || isOperatorUiContext() || isOperatorEmailContext();
       var items = dashboardCandidates();
