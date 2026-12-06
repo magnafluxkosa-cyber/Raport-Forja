@@ -1040,6 +1040,7 @@ body.pf-table-only #pfTableOnlyExit{display:inline-flex;position:fixed;bottom:16
     const PAGE_KEY = 'planificare-forja';
     const DOC_KEY = 'planificare-forja';
     const LEGACY_DOC_KEY = 'forjate';
+    const LEGACY_FORJATE_MAX_YEAR = 2026;
     const FORJATE_DOC_PREFIX = 'forjate:';
     const PROBLEME_DOC_BASE_KEYS = ['probleme-raportate','probleme_raportate','Probleme Raportate'];
     const TABLE_UI_STORAGE_KEY = 'planificare-forja:table-ui:v1';
@@ -1755,7 +1756,7 @@ body.pf-table-only #pfTableOnlyExit{display:inline-flex;position:fixed;bottom:16
     async function readRemoteDocumentDirect(docKey){
       const cleanKey = trimText(docKey);
       if(!cleanKey || !state.supabase) return null;
-      const res = await state.supabase.from('rf_documents').select('doc_key,content,data,updated_at').eq('doc_key', cleanKey).maybeSingle();
+      const res = await state.supabase.from('rf_documents').select('doc_key,content,updated_at').eq('doc_key', cleanKey).maybeSingle();
       if(res && res.error) throw res.error;
       return res && res.data ? normalizeCachedRfDocument(res.data, cleanKey) : null;
     }
@@ -2637,6 +2638,27 @@ function getDefaultPermissions(role){
       if(!local) return true;
       return String(remote) > String(local);
     }
+    function isSlimForjateDocKey(key){ return /^forjate($|[:\-])/i.test(trimText(key)); }
+    async function selectRfDocsFull(keys){
+      const list = Array.from(new Set((keys || []).map(trimText).filter(Boolean)));
+      const slim = list.filter(isSlimForjateDocKey);
+      const plain = list.filter(k => !isSlimForjateDocKey(k));
+      const out = [];
+      let error = null;
+      if(plain.length){
+        const res = await state.supabase.from('rf_documents').select('doc_key,content,updated_at').in('doc_key', plain);
+        if(res.error) error = res.error; else if(Array.isArray(res.data)) out.push.apply(out, res.data);
+      }
+      if(slim.length){
+        let res = null;
+        try{ res = typeof state.supabase.rpc === 'function' ? await state.supabase.rpc('rf_documents_slim', { p_keys: slim }) : null; }catch(_e){ res = null; }
+        if(!res || res.error){
+          res = await state.supabase.from('rf_documents').select('doc_key,content,updated_at').in('doc_key', slim);
+        }
+        if(res.error) error = error || res.error; else if(Array.isArray(res.data)) out.push.apply(out, res.data);
+      }
+      return { data: out, error: out.length ? null : error };
+    }
     async function readDocumentMetaCompat(docKey){
       const cleanKey = trimText(docKey);
       if(!cleanKey) return null;
@@ -2658,7 +2680,7 @@ function getDefaultPermissions(role){
       if(!state.supabase) return cached;
       if(cleanKey === DOC_KEY){
         try{
-          const res = await state.supabase.from('rf_documents').select('doc_key,content,data,updated_at').eq('doc_key', cleanKey).maybeSingle();
+          const res = await state.supabase.from('rf_documents').select('doc_key,content,updated_at').eq('doc_key', cleanKey).maybeSingle();
           if(!res.error && res.data){
             const doc = normalizeCachedRfDocument(res.data, cleanKey);
             writeCachedRfDocument(doc);
@@ -2678,9 +2700,10 @@ function getDefaultPermissions(role){
         }
       }
       try{
-        const res = await state.supabase.from('rf_documents').select('doc_key,content,data,updated_at').eq('doc_key', cleanKey).maybeSingle();
-        if(!res.error && res.data){
-          const doc = normalizeCachedRfDocument(res.data, cleanKey);
+        const res = await selectRfDocsFull([cleanKey]);
+        const row = !res.error && Array.isArray(res.data) ? res.data.find(item => item && item.doc_key === cleanKey) : null;
+        if(row){
+          const doc = normalizeCachedRfDocument(row, cleanKey);
           writeCachedRfDocument(doc);
           return doc;
         }
@@ -2706,7 +2729,7 @@ function getDefaultPermissions(role){
         const list = Array.from(new Set((fetchKeys || []).map(trimText).filter(Boolean)));
         if(!list.length || !state.supabase) return [];
         try{
-          const res = await state.supabase.from('rf_documents').select('doc_key,content,data,updated_at').in('doc_key', list);
+          const res = await selectRfDocsFull(list);
           if(!res.error && Array.isArray(res.data)){
             res.data.forEach(item => writeCachedRfDocument(item));
             return res.data.map(item => normalizeCachedRfDocument(item, item && item.doc_key)).filter(Boolean);
@@ -3023,7 +3046,7 @@ function getDefaultPermissions(role){
     function planFisaHasData(row){
       const dd = row && row.mp_dd51;
       const au = row && row.mp_autocontrol;
-      return !!((Array.isArray(dd) && dd.length) || (au && Array.isArray(au.rows) && au.rows.length));
+      return !!(row && row._fisa) || !!((Array.isArray(dd) && dd.length) || (au && Array.isArray(au.rows) && au.rows.length));
     }
     function clearPlanFiseForYear(year){
       const cleanYear = trimText(year);
@@ -3283,6 +3306,22 @@ function getDefaultPermissions(role){
     function openPlanFisaByRecord(record, index){
       const r = record && record.row ? record.row : null;
       if(!r || !els.planFisaBody) return;
+      if(r._fisa && !r.mp_dd51 && !r.mp_autocontrol && state.supabase){
+        if(els.planFisaTitle) els.planFisaTitle.textContent = 'Se încarcă fișa…';
+        els.planFisaBody.innerHTML = '<div class="plan-fisa-empty">Se încarcă fișa…</div>';
+        const y = trimText(record.data).slice(0,4) || trimText(state.activeYear);
+        const keys = [FORJATE_DOC_PREFIX + y, 'FORJATE:' + y, 'forjate-' + y, 'FORJATE-' + y];
+        state.supabase.rpc('rf_document_row', { p_keys: keys, p_id: String(record.id) }).then(function(res){
+          const full = res && !res.error ? res.data : null;
+          if(full && typeof full === 'object'){
+            if(full.mp_dd51) r.mp_dd51 = full.mp_dd51;
+            if(full.mp_autocontrol) r.mp_autocontrol = full.mp_autocontrol;
+          }
+          if(!r.mp_dd51 && !r.mp_autocontrol) r.mp_dd51 = [];
+          openPlanFisaByRecord(record, index);
+        }).catch(function(){ r.mp_dd51 = r.mp_dd51 || []; openPlanFisaByRecord(record, index); });
+        return;
+      }
       if(els.planFisaTitle) els.planFisaTitle.textContent = 'Fișă salvată - ' + (isoToDisplay(record.data) || planFisaSafe(r.data)) + ' - ' + (record.reper || r.reper || '');
       els.planFisaBody.innerHTML = planFisaPrintableHtml(r);
       if(els.planFisaList){
@@ -3318,7 +3357,8 @@ function getDefaultPermissions(role){
         list = (state.forjateFiseByCell && state.forjateFiseByCell[cleanKey]) ? state.forjateFiseByCell[cleanKey] : [];
       }
       if(!list.length){
-        try{ await ensureLegacyLoaded(); }catch(error){ console.warn('openPlanFisaFromCellLazy.ensureLegacyLoaded', error); }
+        const lazyYear = /^\d{4}-/.test(cleanKey) ? Number(cleanKey.slice(0,4)) : 0;
+        if(lazyYear && lazyYear <= LEGACY_FORJATE_MAX_YEAR) try{ await ensureLegacyLoaded(); }catch(error){ console.warn('openPlanFisaFromCellLazy.ensureLegacyLoaded', error); }
       }
       openPlanFisaFromCell(cleanKey);
     }
@@ -3371,7 +3411,7 @@ function getDefaultPermissions(role){
         }
       }
 
-      await ensureLegacyLoaded();
+      if(Number(cleanYear) <= LEGACY_FORJATE_MAX_YEAR) await ensureLegacyLoaded();
       const legacyKeys = Object.keys(state.forjateSummary).filter(key => key.startsWith(cleanYear + '-'));
       if(legacyKeys.length){
         state.loadedForjateYears.add(cleanYear);
@@ -4307,6 +4347,25 @@ function getDefaultPermissions(role){
       if(top < margin) top = margin;
       planTooltipEl.style.left = Math.round(left) + 'px';
       planTooltipEl.style.top = Math.round(top) + 'px';
+    }
+    const PLAN_TOOLTIP_DELAY_MS = 1000;
+    let planTooltipTimer = null;
+    let planTooltipPendingCell = null;
+    function cancelPlanTooltip(){
+      if(planTooltipTimer){ clearTimeout(planTooltipTimer); planTooltipTimer = null; }
+      planTooltipPendingCell = null;
+    }
+    function schedulePlanTooltip(cell){
+      if(!cell || !cell.getAttribute('data-tooltip-html')){ cancelPlanTooltip(); return; }
+      if(activePlanTooltipCell && activePlanTooltipCell !== cell) hidePlanTooltip();
+      cancelPlanTooltip();
+      planTooltipPendingCell = cell;
+      planTooltipTimer = setTimeout(function(){
+        planTooltipTimer = null;
+        const target = planTooltipPendingCell;
+        planTooltipPendingCell = null;
+        if(target && target.isConnected && (target.matches(':hover') || target.contains(document.activeElement))) showPlanTooltip(target);
+      }, PLAN_TOOLTIP_DELAY_MS);
     }
     function showPlanTooltip(cell){
       if(!cell) return hidePlanTooltip();
@@ -8851,24 +8910,27 @@ function addRow(){
         const row = event.target && event.target.closest ? event.target.closest('tr[data-row-id]') : null;
         setHoveredRow(row ? row.getAttribute('data-row-id') : '');
         const cell = getPlanTooltipCellFromTarget(event.target);
-        if(cell) showPlanTooltip(cell);
+        if(cell) schedulePlanTooltip(cell);
       });
       els.planBody.addEventListener('mousemove', function(event){
         const cell = getPlanTooltipCellFromTarget(event.target);
         if(cell){
-          if(activePlanTooltipCell !== cell) showPlanTooltip(cell);
-          else positionPlanTooltip(cell);
+          if(activePlanTooltipCell === cell) positionPlanTooltip(cell);
+          else if(planTooltipPendingCell !== cell) schedulePlanTooltip(cell);
         }
       });
       els.planBody.addEventListener('mouseout', function(event){
         const fromCell = getPlanTooltipCellFromTarget(event.target);
         const toCell = getPlanTooltipCellFromTarget(event.relatedTarget);
-        if(fromCell && fromCell !== toCell) hidePlanTooltip();
+        if(fromCell && fromCell !== toCell){ cancelPlanTooltip(); hidePlanTooltip(); }
       });
       els.planBody.addEventListener('mouseleave', function(){
         setHoveredRow('');
+        cancelPlanTooltip();
         hidePlanTooltip();
       });
+      els.planBody.addEventListener('mousedown', function(){ cancelPlanTooltip(); hidePlanTooltip(); }, true);
+      window.addEventListener('scroll', function(){ cancelPlanTooltip(); }, true);
       els.planBody.addEventListener('focusin', async function(event){
         const target = event.target;
         const row = target && target.closest ? target.closest('tr[data-row-id]') : null;
@@ -8899,7 +8961,7 @@ function addRow(){
           }
         }
         const cell = getPlanTooltipCellFromTarget(target);
-        if(cell) showPlanTooltip(cell);
+        if(cell) schedulePlanTooltip(cell);
       });
       els.planBody.addEventListener('input', function(event){
         if(!state.canEdit) return;
@@ -8966,8 +9028,8 @@ function addRow(){
         requestAnimationFrame(() => {
           const active = document.activeElement;
           const activeCell = getPlanTooltipCellFromTarget(active);
-          if(activeCell) showPlanTooltip(activeCell);
-          else hidePlanTooltip();
+          if(activeCell){ if(activePlanTooltipCell !== activeCell) schedulePlanTooltip(activeCell); }
+          else { cancelPlanTooltip(); hidePlanTooltip(); }
         });
       });
       els.btnRefresh.addEventListener('click', async function(){
