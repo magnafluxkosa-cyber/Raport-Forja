@@ -1126,15 +1126,6 @@ function getControlCatalogForPage(pageKey) {
     ].join('\n');
   }
 
-  /* aspectul de telefon (mobile-erp.js) pe toate paginile, și pe cele care nu îl includ */
-  (function ensureMobileErp(){
-    try{
-      if (typeof document === 'undefined' || document.querySelector('script[src*="mobile-erp.js"]')) return;
-      var sc = document.createElement('script'); sc.src = './mobile-erp.js?v=20261206p'; sc.defer = true;
-      (document.head || document.documentElement).appendChild(sc);
-    }catch(_){}
-  })();
-
   function ensureThemeStyle() {
     if (document.getElementById('rf-global-theme-style')) return;
 
