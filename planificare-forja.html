@@ -8364,6 +8364,164 @@ function addRow(){
       if(style && (style.display === 'none' || style.visibility === 'hidden')) return false;
       return !!(input.dataset && input.dataset.rowId && input.dataset.machine && input.dataset.field);
     }
+    function gridEditableInputOfCell(td){
+      const input = td ? getPrimaryEditableInput(td) : null;
+      return input && isEditableNavInput(input) ? input : null;
+    }
+    function gridFindNavCell(fromCell, dr, dc){
+      if(!fromCell) return null;
+      const ms = ensureMultiSelectCache();
+      const matrix = ms.cellMatrix || [];
+      let r = Number(fromCell.dataset.selRow), c = Number(fromCell.dataset.selCol);
+      if(!Number.isFinite(r) || !Number.isFinite(c)) return null;
+      for(let guard = 0; guard < 5000; guard += 1){
+        r += dr; c += dc;
+        if(r < 0 || r >= matrix.length) return null;
+        const row = matrix[r];
+        if(!row) { if(dc) return null; continue; }
+        if(c < 0 || c >= row.length) return null;
+        const td = row[c];
+        if(td && gridEditableInputOfCell(td)) return td;
+      }
+      return null;
+    }
+    function gridEnsureCellVisible(td){
+      const wrap = els.tableWrap;
+      if(!wrap || !td) return;
+      const w = wrap.getBoundingClientRect();
+      const r = td.getBoundingClientRect();
+      const thead = wrap.querySelector('thead');
+      const headH = thead ? thead.getBoundingClientRect().height : 0;
+      let leftFixed = 0;
+      const rowEl = td.parentElement;
+      if(rowEl){
+        for(const cell of Array.from(rowEl.children)){
+          if(cell === td) break;
+          const cs = getComputedStyle(cell);
+          if(cs.position !== 'sticky') break;
+          leftFixed = Math.max(leftFixed, cell.getBoundingClientRect().right - w.left);
+        }
+      }
+      const pad = 6;
+      const top = w.top + headH;
+      const bottom = w.top + wrap.clientHeight;
+      if(r.top < top + pad) wrap.scrollTop -= (top + pad - r.top);
+      else if(r.bottom > bottom - pad) wrap.scrollTop += (r.bottom - bottom + pad);
+      const left = w.left + leftFixed;
+      const right = w.left + wrap.clientWidth;
+      if(r.left < left + pad) wrap.scrollLeft -= (left + pad - r.left);
+      else if(r.right > right - pad) wrap.scrollLeft += (r.right - right + pad);
+    }
+    function gridFocusCell(td){
+      const input = gridEditableInputOfCell(td);
+      if(!input) return false;
+      input.dataset.navSelectAll = '1';
+      try{ input.focus({ preventScroll:true }); }catch(_e){ try{ input.focus(); }catch(__e){} }
+      gridEnsureCellVisible(td);
+      try{ input.select(); }catch(_e){}
+      return true;
+    }
+    function gridSelectedBounds(){
+      const ms = ensureMultiSelectCache();
+      if(!ms.selectedKeys || ms.selectedKeys.size < 2) return null;
+      let r0 = Infinity, r1 = -Infinity, c0 = Infinity, c1 = -Infinity;
+      ms.selectedKeys.forEach(key => {
+        const parts = String(key).split(':');
+        const r = Number(parts[0]), c = Number(parts[1]);
+        if(!Number.isFinite(r) || !Number.isFinite(c)) return;
+        r0 = Math.min(r0, r); r1 = Math.max(r1, r); c0 = Math.min(c0, c); c1 = Math.max(c1, c);
+      });
+      return Number.isFinite(r0) ? { r0, r1, c0, c1 } : null;
+    }
+    function gridCellText(td){
+      if(!td) return '';
+      const input = td.querySelector('input.cell-input');
+      if(input) return String(input.value || '').trim();
+      return safeText(td.textContent).replace(/ /g, ' ').trim();
+    }
+    function gridSelectionToTsv(){
+      const b = gridSelectedBounds();
+      if(!b) return null;
+      const ms = ensureMultiSelectCache();
+      const lines = [];
+      for(let r = b.r0; r <= b.r1; r += 1){
+        const row = ms.cellMatrix[r] || [];
+        const vals = [];
+        for(let c = b.c0; c <= b.c1; c += 1){
+          const td = row[c];
+          const key = td ? getSelectableCellKey(td) : '';
+          vals.push(td && ms.selectedKeys.has(key) ? gridCellText(td) : '');
+        }
+        lines.push(vals.join('\t'));
+      }
+      return lines.join('\r\n');
+    }
+    function gridWriteInput(input, value){
+      const field = input.dataset.field;
+      let v = String(value == null ? '' : value).trim();
+      if(field === 'reper') v = v.toUpperCase();
+      else if(field === 'planificat'){
+        if(v !== ''){
+          const n = Math.max(0, Math.round(toNumber(v.replace(/\s+/g, ''))));
+          v = n ? String(n) : '';
+        }
+      }
+      input.value = v;
+      return markEdit(input.dataset.rowId, input.dataset.machine, field, v, { rebuild:false, save:false });
+    }
+    function gridAfterBulkEdit(changed){
+      if(!changed) return;
+      scheduleLocalRebuild();
+      queueSave(1500);
+      recomputeMultiSelectionStats();
+    }
+    function gridClearSelectedCells(){
+      if(!state.canEdit) return;
+      const ms = ensureMultiSelectCache();
+      let changed = 0;
+      (ms.selectedKeys || new Set()).forEach(key => {
+        const td = ms.cellByKey && ms.cellByKey[key];
+        const input = gridEditableInputOfCell(td);
+        if(input && gridWriteInput(input, '')) changed += 1;
+      });
+      gridAfterBulkEdit(changed);
+    }
+    function gridPasteText(text, startTd){
+      const ms = ensureMultiSelectCache();
+      const grid = String(text || '').split('\n').map(line => line.split('\t'));
+      let changed = 0;
+      const touched = new Set();
+      if(grid.length === 1 && grid[0].length === 1 && ms.selectedKeys && ms.selectedKeys.size > 1){
+        ms.selectedKeys.forEach(key => {
+          const td = ms.cellByKey && ms.cellByKey[key];
+          const input = gridEditableInputOfCell(td);
+          if(input && gridWriteInput(input, grid[0][0])) changed += 1;
+        });
+        gridAfterBulkEdit(changed);
+        return;
+      }
+      const b = gridSelectedBounds();
+      let r0, c0;
+      if(b){ r0 = b.r0; c0 = b.c0; }
+      else if(startTd){ r0 = Number(startTd.dataset.selRow); c0 = Number(startTd.dataset.selCol); }
+      else return;
+      let lastTd = null;
+      for(let i = 0; i < grid.length; i += 1){
+        const row = ms.cellMatrix[r0 + i];
+        if(!row) break;
+        for(let j = 0; j < grid[i].length; j += 1){
+          const td = row[c0 + j];
+          const input = gridEditableInputOfCell(td);
+          if(!input) continue;
+          if(gridWriteInput(input, grid[i][j])) changed += 1;
+          touched.add(getSelectableCellKey(td));
+          lastTd = td;
+        }
+      }
+      const first = ms.cellMatrix[r0] && ms.cellMatrix[r0][c0];
+      if(first && lastTd && touched.size > 1) applyMultiCellSelectionRange(first, lastTd, new Set());
+      gridAfterBulkEdit(changed);
+    }
     function getEditableGridMatrix(){
       if(!els.planBody) return [];
       return Array.from(els.planBody.querySelectorAll('tr[data-row-id]')).map(row => {
@@ -8988,26 +9146,89 @@ function addRow(){
       els.planBody.addEventListener('keydown', function(event){
         const target = event.target;
         if(!isEditableNavInput(target)) return;
-        let direction = '';
-        if(event.key === 'Enter') direction = 'enter';
-        else if(event.key === 'ArrowUp') direction = 'up';
-        else if(event.key === 'ArrowDown') direction = 'down';
-        else if(event.key === 'ArrowLeft') direction = 'left';
-        else if(event.key === 'ArrowRight') direction = 'right';
-        if(!direction) return;
+        if(event.isComposing) return;
+        const key = event.key;
+        const ms = ensureMultiSelectCache();
+        if((key === 'Delete' || key === 'Backspace') && ms.selectedKeys && ms.selectedKeys.size > 1){
+          event.preventDefault();
+          event.stopPropagation();
+          gridClearSelectedCells();
+          return;
+        }
+        let dr = 0, dc = 0;
+        if(key === 'Enter') dr = event.shiftKey ? -1 : 1;
+        else if(key === 'Tab') dc = event.shiftKey ? -1 : 1;
+        else if(key === 'ArrowUp') dr = -1;
+        else if(key === 'ArrowDown') dr = 1;
+        else if(key === 'ArrowLeft') dc = -1;
+        else if(key === 'ArrowRight') dc = 1;
+        else return;
+        if(event.altKey || event.ctrlKey || event.metaKey) return;
         event.preventDefault();
         event.stopPropagation();
-        if(direction === 'enter' && target.dataset && target.dataset.field === 'reper'){
+        if(target.dataset && target.dataset.field === 'reper' && (key === 'Enter' || key === 'Tab')){
           target.value = trimText(target.value).toUpperCase();
         }
-        const moved = moveGridFocusFrom(target, direction);
-        if(!moved){
-          state.pendingUiStateOverride = buildUiStateForInput(target, { selectAll:true });
-          savePersistedUiState(state.pendingUiStateOverride);
-          requestAnimationFrame(() => {
-            try{ target.blur(); }catch(_blurErr){}
-          });
+        const fromCell = target.closest('td[data-sel-row]');
+        const extend = event.shiftKey && key.indexOf('Arrow') === 0;
+        const origin = extend && ms.kbFocusCell && document.body.contains(ms.kbFocusCell) ? ms.kbFocusCell : fromCell;
+        const nextCell = gridFindNavCell(origin, dr, dc);
+        if(!nextCell) return;
+        if(extend){
+          const anchor = (ms.anchorCell && document.body.contains(ms.anchorCell)) ? ms.anchorCell : fromCell;
+          ms.anchorCell = anchor;
+          ms.kbFocusCell = nextCell;
+          applyMultiCellSelectionRange(anchor, nextCell, new Set());
+          gridEnsureCellVisible(nextCell);
+          return;
         }
+        if(ms.selectedKeys && ms.selectedKeys.size) clearMultiCellSelection();
+        ms.anchorCell = nextCell;
+        ms.kbFocusCell = null;
+        gridFocusCell(nextCell);
+      });
+      function gridClipboardTargetOk(event){
+        const t = event.target;
+        if(t && t.closest && t.closest('#planBody')) return true;
+        const tag = t && t.tagName ? t.tagName.toUpperCase() : '';
+        if(tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return false;
+        const ms = ensureMultiSelectCache();
+        return !!(ms.selectedKeys && ms.selectedKeys.size > 1);
+      }
+      document.addEventListener('keydown', function(event){
+        if(event.key !== 'Delete' && event.key !== 'Backspace') return;
+        if(els.planBody && els.planBody.contains(event.target)) return;
+        if(!gridClipboardTargetOk(event)) return;
+        event.preventDefault();
+        gridClearSelectedCells();
+      });
+      document.addEventListener('copy', function(event){
+        if(!gridClipboardTargetOk(event)) return;
+        const tsv = gridSelectionToTsv();
+        if(tsv === null) return;
+        event.preventDefault();
+        try{ event.clipboardData.setData('text/plain', tsv); }catch(_e){}
+      });
+      document.addEventListener('cut', function(event){
+        if(!state.canEdit || !gridClipboardTargetOk(event)) return;
+        const tsv = gridSelectionToTsv();
+        if(tsv === null) return;
+        event.preventDefault();
+        try{ event.clipboardData.setData('text/plain', tsv); }catch(_e){}
+        gridClearSelectedCells();
+      });
+      document.addEventListener('paste', function(event){
+        if(!state.canEdit || !gridClipboardTargetOk(event)) return;
+        const target = event.target;
+        let text = '';
+        try{ text = (event.clipboardData || window.clipboardData).getData('text/plain') || ''; }catch(_e){ text = ''; }
+        text = text.replace(/\r\n?/g, '\n').replace(/\n$/, '');
+        const ms = ensureMultiSelectCache();
+        const multiSel = ms.selectedKeys && ms.selectedKeys.size > 1;
+        const isGrid = /[\t\n]/.test(text);
+        if(!isGrid && !multiSel) return;
+        event.preventDefault();
+        gridPasteText(text, target && target.closest ? target.closest('#planBody td[data-sel-row]') : null);
       });
       els.planBody.addEventListener('focusout', function(event){
         if(!state.canEdit) return;
