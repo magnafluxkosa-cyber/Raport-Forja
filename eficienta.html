@@ -655,42 +655,48 @@ function dedupeTransformedRows(rows, keyFn){
     return true;
   });
 }
+/* Viteză: cerem o singură coloană (content; data e copie identică), documentele vechi „mari”
+   doar dacă lipsesc cele pe ani, iar forjate:AN fără fișele DD-51/autocontrol (nefolosite aici). */
 async function queryDocsByExactKeys(keys){
   const exactKeys = uniqueStrings(keys);
   if (!exactKeys.length) return [];
   try{
-    let res = await state.supa.from(DOC_TABLE).select('doc_key,content,data,updated_at').in('doc_key', exactKeys);
-    if(res.error && /data/i.test(String(res.error.message || ''))){
-      res = await state.supa.from(DOC_TABLE).select('doc_key,content,updated_at').in('doc_key', exactKeys);
-    }
+    const res = await state.supa.from(DOC_TABLE).select('doc_key,content,updated_at').in('doc_key', exactKeys);
     if (res.error) throw res.error;
     return Array.isArray(res.data) ? res.data : [];
   }catch(_e){
     return [];
   }
 }
+async function querySlimForjate(keys){
+  if (!keys.length) return [];
+  try{
+    const res = await state.supa.rpc('rf_documents_slim', { p_keys: keys });
+    if (!res.error && Array.isArray(res.data)) return res.data;
+  }catch(_e){}
+  return queryDocsByExactKeys(keys);
+}
 async function queryDocsByPrefixes(prefixes){
-  const matches = [];
-  for (const prefix of uniqueStrings(prefixes)){
+  const lists = await Promise.all(uniqueStrings(prefixes).map(async prefix => {
     try{
-      let res = await state.supa.from(DOC_TABLE).select('doc_key,content,data,updated_at').ilike('doc_key', `${prefix}%`);
-      if(res.error && /data/i.test(String(res.error.message || ''))){
-        res = await state.supa.from(DOC_TABLE).select('doc_key,content,updated_at').ilike('doc_key', `${prefix}%`);
+      if (/^forjate:/i.test(prefix)){
+        const k = await state.supa.from(DOC_TABLE).select('doc_key').ilike('doc_key', `${prefix}%`);
+        if (k.error) throw k.error;
+        return querySlimForjate((k.data || []).map(r => r.doc_key).filter(Boolean));
       }
+      const res = await state.supa.from(DOC_TABLE).select('doc_key,content,updated_at').ilike('doc_key', `${prefix}%`);
       if (res.error) throw res.error;
-      if (Array.isArray(res.data) && res.data.length) matches.push(...res.data);
-    }catch(_e){}
-  }
-  return matches;
+      return Array.isArray(res.data) ? res.data : [];
+    }catch(_e){ return []; }
+  }));
+  return lists.flat();
 }
 async function fetchDocsForPrefs(){
   const groups = Object.values(DOC_PREFS || {});
-  const exactKeys = groups.flatMap(group => [...(group?.exact || []), ...(group?.legacy || [])]);
-  const prefixes = groups.flatMap(group => group?.yearPrefixes || []);
-  const [exactDocs, prefixDocs] = await Promise.all([
-    queryDocsByExactKeys(exactKeys),
-    queryDocsByPrefixes(prefixes)
-  ]);
+  const prefixDocs = await queryDocsByPrefixes(groups.flatMap(group => group?.yearPrefixes || []));
+  const haveYear = group => prefixDocs.some(doc => (group?.yearPrefixes || []).some(prefix => getDocKeyRaw(doc).startsWith(prefix)));
+  const exactKeys = groups.filter(group => !haveYear(group)).flatMap(group => [...(group?.exact || []), ...(group?.legacy || [])]);
+  const exactDocs = await queryDocsByExactKeys(exactKeys);
   return mergeDocLists(exactDocs, prefixDocs);
 }
 function dedupeRows(rows){
