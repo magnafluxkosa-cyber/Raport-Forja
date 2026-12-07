@@ -184,11 +184,28 @@ const dd51Cfg=()=>t&&(t.dd51||(t.id==='DD-51'&&GROUP==='maxipresa'?{reper:'B9',s
 /* DD-51 Forjă: „BUNE:” și „REBUT:” au acum căsuța lor; ce era scris peste etichetă („BUNE:430”) se mută în căsuța de cantitate */
 function dd51BuneRebut(){const c=t&&t.dd51;if(GROUP!=='forja'||!c||!c.bune)return;[['D9',c.bune],['D11',c.rebut]].forEach(([old,nw])=>{if(!(old in changes))return;const m=String(changes[old]).match(/-?\d+(?:[.,]\d+)?/g);if(m&&!(nw in changes))changes[nw]=m[m.length-1].replace(',','.');delete changes[old];});}
 /* rebutul scris de operator: roșu (Forjă și Maxipresa) */
-const isRebutAddr=a=>!!t&&((GROUP==='forja'&&/^DD-51-/.test(t.id||'')&&t.dd51&&a===t.dd51.rebut)||(GROUP==='maxipresa'&&t.id==='DD-51'&&/^F(9|10)$/.test(a)));
-function dd51Plan(){const cfg=dd51Cfg();if(!cfg||!planRows)return;const d=$('date').value;const iso=/^\d{4}-\d{2}-\d{2}$/.test(d)?d:d.split('.').reverse().join('-');
- const row=planRows.find(r=>r&&r.data===iso);const rep=String(row?.slots?.[cfg.slot]?.reper||'').trim();const a=cfg.reper;
- if(cfg.clear&&!rep){const auto=changes.__auto||{};if(!(a in changes)||auto[a]===changes[a]){changes[a]='';auto[a]='';changes.__auto=auto;}return;}
- const pl=Number(row?.slots?.[cfg.slot]?.planificat)||0;setAuto(cfg.plan?{[a]:rep,[cfg.plan]:pl>0?pl:''}:{[a]:rep});}
+const isRebutAddr=a=>!!t&&((GROUP==='forja'&&/^DD-51-/.test(t.id||'')&&t.dd51&&(a===t.dd51.rebut||(t.__l2on&&a==='E12')))||(GROUP==='maxipresa'&&t.id==='DD-51'&&/^F(9|10)$/.test(a)));
+/* reperele din Planificare forjă pentru ziua și utilajul raportului — pot fi 2 (rânduri separate în planificare) */
+function dd51PlanItems(cfg){const d=$('date').value;const iso=/^\d{4}-\d{2}-\d{2}$/.test(d)?d:d.split('.').reverse().join('-');const out=[];
+ for(const r of planRows||[]){if(!r||r.data!==iso)continue;const x=r.slots?.[cfg.slot];const rep=String(x?.reper||'').trim();if(!rep)continue;const pl=Number(x?.planificat)||0;const ex=out.find(o=>o.rep===rep);if(ex)ex.pl+=pl;else out.push({rep,pl});}
+ return out;}
+/* al doilea reper: Maxipresa are deja rândul 10; la Forjă se scrie sub primul, cu planificat / bune / rebut separate („2:”) */
+const DD51_2ND=cfg=>GROUP==='maxipresa'?{reper:'B10',plan:'C10'}:{reper:'B10',plan:'E7'};
+/* Forjă: când sunt 2 repere, foaia DD-51 primește căsuțe separate: REPER 2, PLANIF. 2, BUNE 1/2, REBUT 1/2 */
+function dd51Layout2(on){if(GROUP!=='forja'||!t||!t.dd51||!/^DD-51-/.test(t.id||''))return;
+ if(!t.__l1)t.__l1={merges:JSON.parse(JSON.stringify(t.merges||[])),cells:{}};const L=t.__l1;
+ const SET={A10:['REPER 2','s14'],B10:[null,'s15'],D6:['PLANIF. 1:','s11'],D7:['PLANIF. 2:','s11'],E7:[null,'s12'],D9:['BUNE 1:','s16'],D10:['BUNE 2:','s16'],E10:[null,'sBuneV'],D11:['REBUT 1:','s11'],D12:['REBUT 2:','s11'],E12:[null,'sRebutV']};
+ const UNM=[[9,4,10,4],[9,5,10,5],[11,4,12,4],[11,5,12,5]];const isOn=!!t.__l2on;if(on===isOn)return;
+ if(on){const st=t.styles||{};Object.keys(SET).forEach(a=>{if(!(a in L.cells))L.cells[a]=t.cells[a]?JSON.parse(JSON.stringify(t.cells[a])):null;const c=Object.assign({v:''},t.cells[a]?JSON.parse(JSON.stringify(t.cells[a])):{});if(SET[a][0]!=null)c.v=SET[a][0];const y=st[SET[a][1]];if(y){c.font=Object.assign({size:9,bold:false,italic:false,color:'#000000'},y.font);c.fill=y.fill;c.align=y.align;c.border=Object.assign({top:false,bottom:false,left:false,right:false},y.border);}t.cells[a]=c;});
+  t.merges=(t.merges||[]).filter(m=>!UNM.some(u=>u.join()===m.join()));}
+ else{Object.entries(L.cells).forEach(([a,c])=>{if(c)t.cells[a]=JSON.parse(JSON.stringify(c));else delete t.cells[a];});t.merges=JSON.parse(JSON.stringify(L.merges));}
+ t.__l2on=on;}
+function dd51Plan(){const cfg=dd51Cfg();if(!cfg||!planRows)return;const items=dd51PlanItems(cfg);const a=cfg.reper;const two=DD51_2ND(cfg);
+ const want={};const first=items[0],second=items[1];
+ if(cfg.clear&&!first){want[a]='';}else if(first){want[a]=first.rep;if(cfg.plan)want[cfg.plan]=first.pl>0?first.pl:'';}
+ want[two.reper]=second?second.rep:'';want[two.plan]=second&&second.pl>0?second.pl:'';
+ dd51Layout2(!!second||!!String(changes[two.reper]||'').trim());
+ const auto=changes.__auto||{};for(const [k,x] of Object.entries(want)){if(!(k in changes)||auto[k]===changes[k]){if(x!==''&&x!=null){changes[k]=x;auto[k]=x;}else if(k in changes&&auto[k]===changes[k]){if(k===a&&cfg.clear){changes[k]='';auto[k]='';}else{delete changes[k];delete auto[k];}}}}changes.__auto=auto;}
 /* DD-03 Forjă: în fiecare bloc „Raportare probleme” se scrie singur utilajul (ciocanele care lucrează în zi, în ordine), ca problemele să ajungă la utilajul corect */
 function dd03Utilaje(){if(GROUP!=='forja'||!t||t.id!=='DD-03')return;const hs=dayItems().filter(x=>/^DD-51/.test(x.id)).map(x=>x.label.replace(/^DD-51\s*·\s*/,''));let i=0;const want={};
  for(let r=1;r<=t.rows;r++){if(!/Incalzire SDV/i.test(String(t.cells['B'+r]?.v||'')))continue;const a='A'+r;want[a]=hs[i++]||'';}
