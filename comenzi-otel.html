@@ -104,7 +104,7 @@ dialog{border:1px solid #888;border-radius:10px;padding:0;max-width:min(980px,96
  <label>Stoc de pornire (inventar)<select id="luna"></select></label>
  <label>Stoc + N săptămâni<select id="oriz"><option>4</option><option>6</option><option>8</option><option selected>9</option><option>12</option><option>16</option></select></label>
  <label>Oțel necesar înainte de livrare<select id="lead"><option value="0">aceeași săptămână</option><option value="1">cu 1 săpt. înainte</option><option value="2">cu 2 săpt. înainte</option><option value="3">cu 3 săpt. înainte</option></select></label>
- <button class="btn" id="bImp" title="Alege deodată cele 3 fișiere: Caterpillar (data_export), Mec Track (Previsionale) și Mahle (Results)">⬆ Import cereri clienți (CAT + Mec Track + Mahle)</button><input type="file" id="fImp" accept=".xlsx,.xls,.xlsm,.csv" multiple hidden>
+ <button class="btn" id="bImp" title="Alege deodată cele 3 fișiere: Caterpillar (data_export), Mec Track (Previsionale) și Mahle (Results)">⬆ Import cereri clienți (CAT + Mec Track + Mahle)</button><input type="file" id="fImp" accept=".xlsx,.xls,.xlsm,.csv" multiple hidden><button class="btn" id="bUndoImp" hidden title="Readuce cererile exact cum erau înainte de ultimul import">↶ Anulează ultimul import</button>
  <button class="btn" id="bXls">⬇ Export Excel</button>
  <button class="btn" id="bCur">Săptămâna curentă</button>
 </div>
@@ -147,7 +147,7 @@ async function saveDoc(k,obj){if(!canEdit)throw Error('Nu ai drept de modificare
  if(cur&&LOADED[k]&&cur.updated_at>LOADED[k]&&cur.content?.updated_by!==USER){if(!confirm('Altcineva a salvat între timp această parte ('+k+'). Suprascrii cu varianta ta?'))throw Error('salvare anulată — reîncarcă pagina');}
  obj.updated_at=new Date().toISOString();obj.updated_by=USER;
  const {data,error}=await sb.from('rf_documents').upsert({doc_key:k,content:obj},{onConflict:'doc_key'}).select('updated_at').maybeSingle();if(error)throw error;LOADED[k]=data?.updated_at||new Date().toISOString();}
-const K={cfg:'comenzi-otel:config',cer:'comenzi-otel:cerere',int:'comenzi-otel:intrari',stk:'comenzi-otel:stocuri',reg:'comenzi-otel:registru',liv:'comenzi-otel:livrari',lnk:'comenzi-otel:legaturi'};
+const K={cerBk:'comenzi-otel:cerere:inainte-de-import',cfg:'comenzi-otel:config',cer:'comenzi-otel:cerere',int:'comenzi-otel:intrari',stk:'comenzi-otel:stocuri',reg:'comenzi-otel:registru',liv:'comenzi-otel:livrari',lnk:'comenzi-otel:legaturi'};
 /* ---------- calcule ---------- */
 const repOf=it=>CFG.repere.find(r=>r.item===it);
 const grp=id=>CFG.grupe.find(g=>g.id===id);
@@ -747,6 +747,9 @@ $('fImp').onchange=async()=>{const files=[...$('fImp').files];if(!files.length)r
   let mahM=[];if(got.mah&&got.mah.minK){itemsOf('mah').forEach(it=>{const c=CER.cells[it];if(c)Object.keys(c).forEach(k=>{if(k>=got.mah.minK&&c[k].m!=null)mahM.push([it,k]);});});}
   const mahRepl=mahM.length?confirm(`La Mahle sunt ${mahM.length} celule scrise de mână (albastru, venite din MRC-ul din Excel).\n\nOK = le înlocuiesc cu cantitățile din fișierul Mahle (recomandat)\nCancel = le las cum sunt (fișierul Mahle nu le schimbă)`):false;
   if(!confirm(`Import cereri clienți:\n${lines}\n\n• valorile importate înainte se înlocuiesc (nu se adună) la clienții de mai sus, de la prima săptămână din fișier\n• ${keep} celule scrise de mână rămân${lipsa.length?`\n• ${lipsa.join(', ')}: fără fișier acum — rămân cum sunt`:''}\n\nContinui?`)){msg('Import anulat.');return;}
+  /* copie a cererilor de dinainte de import — pentru „Anulează ultimul import” */
+  const BK={at:new Date().toISOString(),by:USER,files:files.map(f=>f.name),cer:JSON.parse(JSON.stringify(CER))};
+  await saveDoc(K.cerBk,BK);CER_BK=BK;
   CER.dates=CER.dates||{};
   if(mahRepl)mahM.forEach(([it,k])=>{const c=CER.cells[it][k];delete c.m;if(c.i==null)delete CER.cells[it][k];});
   srcs.forEach(src=>{const P=got[src];if(!P.minK)return;itemsOf(src).forEach(it=>{const c=CER.cells[it];if(c)Object.keys(c).forEach(k=>{if(k>=P.minK){delete c[k].i;if(c[k].m==null)delete c[k];}});
@@ -759,8 +762,18 @@ $('fImp').onchange=async()=>{const files=[...$('fImp').files];if(!files.length)r
   CER.imports=CER.imports||{};const at=new Date().toISOString();srcs.forEach(src=>{CER.imports[src]={file:got[src].file,at,n:got[src].n};});
   CER.importAt=at;CER.importFile=Object.keys(IMP_SRC).filter(s=>CER.imports[s]).map(s=>IMP_SRC[s].nume+': '+CER.imports[s].file).join(' · ');
   CER.importUnk=Object.assign({},...srcs.map(s=>got[s].unk));
-  await saveDoc(K.cer,CER);msg('Import reușit: '+srcs.map(s=>IMP_SRC[s].nume+' '+got[s].n+' linii').join(', ')+'.','ok');render();}
+  await saveDoc(K.cer,CER);undoUi();msg('Import reușit: '+srcs.map(s=>IMP_SRC[s].nume+' '+got[s].n+' linii').join(', ')+'.','ok');render();}
  catch(e){console.error(e);msg('Import eșuat: '+(e.message||e),'bad');}};
+let CER_BK=null;
+function undoUi(){const b=$('bUndoImp');if(!b)return;const ok=CER_BK&&CER_BK.cer&&!CER_BK.used&&canEdit;b.hidden=!ok;if(ok)b.title='Readuce cererile cum erau înainte de importul din '+new Date(CER_BK.at).toLocaleString('ro-RO')+' ('+(CER_BK.files||[]).join(', ')+')';}
+async function loadUndo(){try{CER_BK=await getDoc(K.cerBk);}catch(e){CER_BK=null;}undoUi();}
+$('bUndoImp').onclick=async()=>{if(!CER_BK||!CER_BK.cer)return;
+ const when=new Date(CER_BK.at).toLocaleString('ro-RO');
+ if(!confirm(`Anulezi importul din ${when}?\n(${(CER_BK.files||[]).join(', ')})\n\nCererile revin exact cum erau înainte de import.\nAtenție: ce ai modificat în Cerere piese DUPĂ import se pierde.`))return;
+ try{const back=JSON.parse(JSON.stringify(CER_BK.cer));Object.keys(CER).forEach(k=>delete CER[k]);Object.assign(CER,back);
+  await saveDoc(K.cer,CER);CER_BK.used=new Date().toISOString();await saveDoc(K.cerBk,CER_BK);undoUi();msg('Import anulat — cererile sunt ca înainte de '+when+'.','ok');render();}
+ catch(e){console.error(e);msg('Nu s-a putut anula: '+(e.message||e),'bad');}};
+setTimeout(loadUndo,1500);setTimeout(loadUndo,5000);
 /* ---------- export Excel ---------- */
 $('bXls').onclick=async()=>{try{msg('Pregătesc Excelul…');const ys=yearsSel();const W=ALLW.filter(w=>ys.includes(w.y));const N=+CFG.orizont||9;
  const wb=new ExcelJS.Workbook();const ws=wb.addWorksheet('NECESAR OTEL',{views:[{state:'frozen',xSplit:7,ySplit:3}]});
