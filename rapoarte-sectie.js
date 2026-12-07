@@ -192,7 +192,7 @@ function dd51PlanItems(cfg){const d=$('date').value;const iso=/^\d{4}-\d{2}-\d{2
 /* al doilea reper: Maxipresa are deja rândul 10; la Forjă se scrie sub primul, cu planificat / bune / rebut separate („2:”) */
 const DD51_2ND=cfg=>GROUP==='maxipresa'?{reper:'B10',plan:'C10'}:{reper:'B10',plan:'E7'};
 /* Forjă: când sunt 2 repere, foaia DD-51 primește căsuțe separate: REPER 2, PLANIF. 2, BUNE 1/2, REBUT 1/2 */
-function dd51Layout2(on){if(GROUP!=='forja'||!t||!t.dd51||!/^DD-51-/.test(t.id||''))return;
+function dd51Layout2(on){if(GROUP==='maxipresa')return dd51Layout2Mp(on);if(GROUP!=='forja'||!t||!t.dd51||!/^DD-51-/.test(t.id||''))return;
  if(!t.__l1)t.__l1={merges:JSON.parse(JSON.stringify(t.merges||[])),cells:{}};const L=t.__l1;
  const SET={A10:['REPER 2','s14'],B10:[null,'s15'],D6:['PLANIF. 1:','s11'],D7:['PLANIF. 2:','s11'],E7:[null,'s12'],D9:['BUNE 1:','s16'],D10:['BUNE 2:','s16'],E10:[null,'sBuneV'],D11:['REBUT 1:','s11'],D12:['REBUT 2:','s11'],E12:[null,'sRebutV']};
  const UNM=[[9,4,10,4],[9,5,10,5],[11,4,12,4],[11,5,12,5]];const isOn=!!t.__l2on;if(on===isOn)return;
@@ -200,6 +200,15 @@ function dd51Layout2(on){if(GROUP!=='forja'||!t||!t.dd51||!/^DD-51-/.test(t.id||
   t.merges=(t.merges||[]).filter(m=>!UNM.some(u=>u.join()===m.join()));}
  else{Object.entries(L.cells).forEach(([a,c])=>{if(c)t.cells[a]=JSON.parse(JSON.stringify(c));else delete t.cells[a];});t.merges=JSON.parse(JSON.stringify(L.merges));}
  t.__l2on=on;}
+/* Maxipresa: rândul 10 devine un rând complet, la fel ca rândul 9 (utilaj · reper · planificat · realizat · conforme · rebut · în analiză) */
+function dd51Layout2Mp(on){if(!t||t.id!=='DD-51')return;if(!t.__l1)t.__l1={merges:JSON.parse(JSON.stringify(t.merges||[])),cells:{}};const L=t.__l1;const isOn=!!t.__l2on;if(on===isOn)return;
+ const cols=['A','B','C','D','E','F','G'];
+ if(on){cols.forEach(c=>{const a=c+'10';if(!(a in L.cells))L.cells[a]=t.cells[a]?JSON.parse(JSON.stringify(t.cells[a])):null;const src=t.cells[c+'9'];if(!src)return;const x=JSON.parse(JSON.stringify(src));x.v=c==='A'?src.v:'';delete x.formula;t.cells[a]=x;});}
+ else{Object.entries(L.cells).forEach(([a,c])=>{if(c)t.cells[a]=JSON.parse(JSON.stringify(c));else delete t.cells[a];});}
+ t.__l2on=on;}
+/* al doilea reper al zilei pe un utilaj: din DD-51 deschis (rândul 10 / REPER 2) sau din Planificare */
+function dayReper2(slot){if(t&&/^DD-51/.test(t.id)&&(!slot||(dd51Cfg()||{}).slot===slot)){const v=String(current()['B10']??'').trim();if(v)return v;}
+ const cfg=slot?{slot}:dd51Cfg()||{slot:GROUP==='maxipresa'?'MP':''};const it=dd51PlanItems(cfg);return it[1]?it[1].rep:'';}
 function dd51Plan(){const cfg=dd51Cfg();if(!cfg||!planRows)return;const items=dd51PlanItems(cfg);const a=cfg.reper;const two=DD51_2ND(cfg);
  const want={};const first=items[0],second=items[1];
  if(cfg.clear&&!first){want[a]='';}else if(first){want[a]=first.rep;if(cfg.plan)want[cfg.plan]=first.pl>0?first.pl:'';}
@@ -249,9 +258,9 @@ const NOT_REP=/^(CONCEDIU|MENTENAN|REGLAJ|CFS|REVIZI|DEFECT|INVENTAR|PROB)/i;
 function dayItems(){const out=[],seen=new Set();const add=(id,label)=>{if(id&&!seen.has(id)&&templates.some(x=>x.id===id)){seen.add(id);out.push({id,label});}};
  if(GROUP==='forja'){add('DD-03','DD-03');const d=$('date').value;const row=(planRows||[]).find(r=>r&&r.data===d);const dd=templates.filter(x=>/^DD-51/.test(x.id)&&x.dd51&&x.dd51.slot);
   let work=dd.filter(x=>{const rp=String(row?.slots?.[x.dd51.slot]?.reper||'').trim();return rp&&!NOT_REP.test(rp);});if(t&&/^DD-51/.test(t.id)&&!work.some(x=>x.id===t.id))work.push(templates.find(x=>x.id===t.id));if(!work.length&&dayDd51Id())work=[templates.find(x=>x.id===dayDd51Id())];
-  for(const x of work){const u=x.title.replace(/^DD-51\s*·\s*/,'');let rp=String(row?.slots?.[x.dd51.slot]?.reper||'').trim();if(t&&t.id===x.id){const v=String(current()[x.dd51.reper]??'').trim();if(v)rp=v;}add(x.id,'DD-51 · '+u);const ac=acTemplateFor(rp);if(ac)add(ac.id,'Autocontrol '+rp+' · '+u);}
+  for(const x of work){const u=x.title.replace(/^DD-51\s*·\s*/,'');let rp=String(row?.slots?.[x.dd51.slot]?.reper||'').trim();if(t&&t.id===x.id){const v=String(current()[x.dd51.reper]??'').trim();if(v)rp=v;}add(x.id,'DD-51 · '+u);const ac=acTemplateFor(rp);if(ac)add(ac.id,'Autocontrol '+rp+' · '+u);const rp2=dayReper2(x.dd51.slot);if(rp2&&rp2!==rp&&!NOT_REP.test(rp2)){const ac2=acTemplateFor(rp2);if(ac2)add(ac2.id,'Autocontrol '+rp2+' · '+u);}}
   return out;}
- add(dayDd51Id(),'DD-51');add('DD-03','DD-03');const rp=dayReper();const ac=acTemplateFor(rp);if(ac)add(ac.id,'Autocontrol '+rp);return out;}
+ add(dayDd51Id(),'DD-51');add('DD-03','DD-03');const rp=dayReper();const ac=acTemplateFor(rp);if(ac)add(ac.id,'Autocontrol '+rp);const rp2=dayReper2();if(rp2&&rp2!==rp){const ac2=acTemplateFor(rp2);if(ac2)add(ac2.id,'Autocontrol '+rp2);}return out;}
 function dayIds(){return dayItems().map(x=>x.id);}
 async function switchTo(id){if(t&&t.id===id)return;if(dirty){if(key)await save();else{clearTimeout(draftTimer);await writeDraft(t.id,$('date').value,{changes:{...changes},name:$('name').value});}}dirty=false;$('template').value=id;await fresh();}
 function dayLabel(id){const it=dayItems().find(x=>x.id===id);return it?it.label:id;}
