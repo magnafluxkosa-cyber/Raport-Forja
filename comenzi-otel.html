@@ -104,7 +104,7 @@ dialog{border:1px solid #888;border-radius:10px;padding:0;max-width:min(980px,96
  <label>Stoc de pornire (inventar)<select id="luna"></select></label>
  <label>Stoc + N săptămâni<select id="oriz"><option>4</option><option>6</option><option>8</option><option selected>9</option><option>12</option><option>16</option></select></label>
  <label>Oțel necesar înainte de livrare<select id="lead"><option value="0">aceeași săptămână</option><option value="1">cu 1 săpt. înainte</option><option value="2">cu 2 săpt. înainte</option><option value="3">cu 3 săpt. înainte</option></select></label>
- <button class="btn" id="bImp">⬆ Import export MRC</button><input type="file" id="fImp" accept=".xlsx,.xls,.xlsm,.csv" hidden>
+ <button class="btn" id="bImp" title="Alege deodată cele 3 fișiere: Caterpillar (data_export), Mec Track (Previsionale) și Mahle (Results)">⬆ Import cereri clienți (CAT + Mec Track + Mahle)</button><input type="file" id="fImp" accept=".xlsx,.xls,.xlsm,.csv" multiple hidden>
  <button class="btn" id="bXls">⬇ Export Excel</button>
  <button class="btn" id="bCur">Săptămâna curentă</button>
 </div>
@@ -691,28 +691,75 @@ $('bCur').onclick=()=>{TAB='nec';render();scrollCur();};
 function scrollCur(){const w=$('out');if(TAB==='cer'){const cur=ALLW[WIDX.get(CURK)];let y=cur.my,m=cur.m-1;if(m<0){m=11;y--;}const first=ALLW.find(x=>x.my===y&&x.m===m);const th=first&&w.querySelector(`th[data-wk="${first.k}"]`);const fz=w.querySelector('thead tr.wk th:nth-child(3)');if(th&&fz){w.scrollLeft=Math.max(0,th.offsetLeft-(fz.getBoundingClientRect().right-w.getBoundingClientRect().left)-6);}return;}const cur=ALLW[WIDX.get(CURK)];if(!cur)return;let y=cur.my,m=cur.m-1;if(m<0){m=11;y--;}
  const first=ALLW.find(x=>x.my===y&&x.m===m);const th=first&&w.querySelector(`th[data-wk="${first.k}"]`)||w.querySelector('th.cur');
  if(th){const fz=w.querySelector('thead tr.w th.c6');const fr=fz?fz.getBoundingClientRect().right-w.getBoundingClientRect().left:666;w.scrollLeft=Math.max(0,th.offsetLeft-fr-6);}}
-/* ---------- import export MRC (Caterpillar) ---------- */
+/* ---------- import cereri clienți: Caterpillar (data_export), Mec Track (Previsionale), Mahle (Results) — toate 3 deodată ----------
+   Ce se preia (la fel ca în MRC-ul din Excel):
+   • Caterpillar: Item ID · Ordered Qty · Ship Date; fără „Cancelled”; fiecare Line ID o singură dată
+   • Mec Track:   Part · Due Qty · Ship Date (F și P); fiecare linie (PO + Part + dată + Cum Qty) o singură dată
+   • Mahle:       Customer Part No. · Requested Quantity · Need By − 7 zile (săptămâna de expediere, ca în MRC); Firm + Forecast
+   Fără dublări: la fiecare client, valorile importate înainte se ÎNLOCUIESC (nu se adună) de la prima săptămână din fișier încolo;
+   ce e scris de mână (albastru) rămâne. */
 $('bImp').onclick=()=>{if(!canEdit)return alert('Nu ai drept de modificare.');$('fImp').value='';$('fImp').click();};
-$('fImp').onchange=async()=>{const f=$('fImp').files[0];if(!f)return;msg('Citesc '+f.name+'…');
- try{const wb=XLSX.read(await f.arrayBuffer(),{type:'array',cellDates:true});
-  let rows=null,sheet='';for(const n of wb.SheetNames){const a=XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:true,defval:null});const hi=a.findIndex(r=>r&&r.some(c=>String(c).trim()==='Item ID')&&r.some(c=>/Ordered Qty/i.test(String(c))));if(hi>=0){rows=a.slice(hi);sheet=n;break;}}
-  if(!rows)throw Error('Nu găsesc coloanele „Item ID” și „Ordered Qty” în fișier.');
-  const H=rows[0].map(c=>String(c||'').trim());const ix=n=>H.findIndex(c=>c.toLowerCase()===n.toLowerCase());
-  const cI=ix('Item ID'),cQ=ix('Ordered Qty'),cD=ix('Ship Date'),cS=ix('Status'),cL=ix('Line ID'),cT=ix('Ship To');if(cD<0)throw Error('Lipsește coloana „Ship Date”.');
-  const AL=new Map();CFG.repere.forEach(r=>[r.item,...(r.alias||[])].forEach(a=>AL.set(normQ(a),r.item)));
-  const seen=new Set(),agg={},unk={},dts={};let n=0,skip=0;
-  rows.slice(1).forEach(r=>{if(!r||r[cI]==null)return;const st=String(r[cS]||'').trim().toLowerCase();if(st==='cancelled'||st==='status'){skip++;return;}
-   if(cL>=0&&r[cL]){const lid=String(r[cL]);if(seen.has(lid))return;seen.add(lid);}
-   let d=r[cD];if(!(d instanceof Date)){const s=String(d||'');d=/^\d+(\.\d+)?$/.test(s)?new Date(Math.round((+s-25569)*864e5)):new Date(s);}if(!d||isNaN(d))return;
-   const o=isoOf(d);if(o.y<2026||o.y>2027)return;const it=AL.get(normQ(r[cI]));const q=+r[cQ]||0;
-   if(!it){unk[r[cI]]=(unk[r[cI]]||0)+q;return;}const k=wkKey(o.y,o.w);agg[it]=agg[it]||{};agg[it][k]=(agg[it][k]||0)+q;const ds=String(d.getDate()).padStart(2,'0')+'.'+String(d.getMonth()+1).padStart(2,'0')+'.'+d.getFullYear();dts[it]=dts[it]||{};dts[it][k]=dts[it][k]||{};dts[it][k][ds]=(dts[it][k][ds]||0)+q;n++;});
-  const its=Object.keys(agg);if(!its.length)throw Error('Niciun rând din 2026–2027 nu s-a potrivit cu repere cunoscute.');
-  const unkTxt=Object.entries(unk).map(([a,q])=>a+' ('+fmt(q)+' buc)').join(', ');
+const IMP_SRC={cat:{nume:'Caterpillar',cli:null},mec:{nume:'Mec Track',cli:'MEC TRACK'},mah:{nume:'Mahle',cli:'MAHLE'}};
+const nAl=v=>String(v==null?'':v).toUpperCase().replace(/[^A-Z0-9]/g,'');
+function impDate(v){if(v instanceof Date&&!isNaN(v))return v;const s=String(v==null?'':v).trim();if(!s)return null;if(/^\d+(\.\d+)?$/.test(s))return new Date(Math.round((+s-25569)*864e5));
+ let m=s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})/);if(m)return new Date(+m[3],+m[2]-1,+m[1]);m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);if(m)return new Date(+m[1],+m[2]-1,+m[3]);const d=new Date(s);return isNaN(d)?null:d;}
+function impDetect(wb){for(const n of wb.SheetNames){const a=XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:true,defval:null});
+  for(let i=0;i<Math.min(a.length,40);i++){const r=(a[i]||[]).map(c=>String(c==null?'':c).trim().toLowerCase());const has=t=>r.includes(t);
+   if(has('item id')&&has('ordered qty')&&has('ship date'))return {src:'cat',sheet:n,rows:a.slice(i)};
+   if(has('part')&&has('due qty')&&has('ship date'))return {src:'mec',sheet:n,rows:a.slice(i)};
+   if(has('customer part no.')&&has('need by')&&has('requested quantity'))return {src:'mah',sheet:n,rows:a.slice(i)};}}
+ return null;}
+function impMatcher(){const ex=new Map(),base=new Map(),all=[];
+ CFG.repere.forEach(r=>{[r.item,...(r.alias||[])].forEach(a=>{const k=nAl(a);if(!k)return;ex.set(normQ(a),r.item);ex.set(k,r.item);all.push([k,r]);const b=String(a).replace(/[-_ ]\d{2}$/,'');const bk=nAl(b);if(bk&&bk!==k){if(!base.has(bk))base.set(bk,new Set());base.get(bk).add(r.item);}});});
+ return {cat(code){const k=nAl(code);if(ex.has(normQ(code)))return ex.get(normQ(code));if(ex.has(k))return ex.get(k);const b=nAl(String(code).replace(/[-_ ]\d{2}$/,''));const s=base.get(b)||(ex.has(b)?new Set([ex.get(b)]):null);return s&&s.size===1?[...s][0]:null;},
+  mec(code){const k=nAl(code);if(!k)return null;const hit=new Set(all.filter(([a,r])=>a.startsWith(k)&&/MEC/i.test(r.client)).map(x=>x[1].item));if(hit.size===1)return [...hit][0];return ex.get(k)||null;},
+  mah(code){const k=nAl(code);if(!k)return null;const hit=new Set(all.filter(([a,r])=>a.includes(k)&&/MAHLE/i.test(r.client)).map(x=>x[1].item));return hit.size===1?[...hit][0]:null;}};}
+function impParse(det,M){const H=det.rows[0].map(c=>String(c==null?'':c).trim().toLowerCase());const ix=n=>H.indexOf(n.toLowerCase());
+ const out={src:det.src,sheet:det.sheet,agg:{},dts:{},unk:{},n:0,skip:0,dup:0,minK:null,clients:new Set()};const seen=new Set();
+ let cI,cQ,cD,cK,shift=0;
+ if(det.src==='cat'){cI=ix('Item ID');cQ=ix('Ordered Qty');cD=ix('Ship Date');const cS=ix('Status'),cL=ix('Line ID');cK=r=>{const st=String(r[cS]||'').trim().toLowerCase();if(st==='cancelled'||st==='status')return null;return cL>=0&&r[cL]?'L|'+r[cL]:'X|'+[r[cI],r[cD],r[cQ],r[ix('BPO Line ID')]].join('|');};}
+ else if(det.src==='mec'){cI=ix('Part');cQ=ix('Due Qty');cD=ix('Ship Date');cK=r=>[r[ix('PO Nbr')],r[ix('PO line')],r[cI],+impDate(r[cD]),r[cQ],r[ix('Cum Qty')]].join('|');}
+ else{cI=ix('Customer Part No.');cQ=ix('Requested Quantity');cD=ix('Need By');shift=-7;cK=r=>[r[ix('Order No.')],r[cI],+impDate(r[cD]),r[cQ],r[ix('Commitment Level')]].join('|');}
+ det.rows.slice(1).forEach(r=>{if(!r||r[cI]==null||String(r[cI]).trim()==='')return;const key=cK(r);if(key===null){out.skip++;return;}if(seen.has(key)){out.dup++;return;}seen.add(key);
+  let d=impDate(r[cD]);if(!d)return;if(shift){d=new Date(d.getFullYear(),d.getMonth(),d.getDate()+shift);}
+  const o=isoOf(d);if(o.y<2026||o.y>2027)return;const q=+r[cQ]||0;if(!q)return;const it=M[det.src](r[cI]);
+  if(!it){out.unk[r[cI]]=(out.unk[r[cI]]||0)+q;return;}
+  const k=wkKey(o.y,o.w);if(!out.minK||k<out.minK)out.minK=k;const rp=CFG.repere.find(x=>x.item===it);if(rp)out.clients.add(rp.client);
+  (out.agg[it]=out.agg[it]||{})[k]=((out.agg[it]||{})[k]||0)+q;
+  const ds=String(d.getDate()).padStart(2,'0')+'.'+String(d.getMonth()+1).padStart(2,'0')+'.'+d.getFullYear();((out.dts[it]=out.dts[it]||{})[k]=out.dts[it][k]||{})[ds]=(out.dts[it][k][ds]||0)+q;out.n++;});
+ return out;}
+$('fImp').onchange=async()=>{const files=[...$('fImp').files];if(!files.length)return;msg('Citesc '+files.length+' fișier(e)…');
+ try{const M=impMatcher();const got={};const bad=[];
+  for(const f of files){const wb=XLSX.read(await f.arrayBuffer(),{type:'array',cellDates:true});const det=impDetect(wb);if(!det){bad.push(f.name);continue;}
+   if(got[det.src])throw Error('Ai ales două fișiere '+IMP_SRC[det.src].nume+': „'+got[det.src].file+'” și „'+f.name+'”. Alege câte unul de fiecare.');
+   const P=impParse(det,M);P.file=f.name;got[det.src]=P;}
+  if(bad.length)throw Error('Nu recunosc fișierul: '+bad.join(', ')+' (aștept exportul Caterpillar, Previsionale Mec Track sau Results Mahle).');
+  const srcs=Object.keys(got);if(!srcs.length)throw Error('Niciun fișier recunoscut.');
+  /* ce repere se înlocuiesc la fiecare client */
+  const itemsOf=src=>{const P=got[src];const cl=new Set(P.clients);if(IMP_SRC[src].cli)cl.add(IMP_SRC[src].cli);
+   if(src==='cat'){/* Caterpillar = toate reperele care nu sunt Mahle / Mec Track și au mai venit din export */return new Set(CFG.repere.filter(r=>!/MAHLE|MEC/i.test(r.client)&&(cl.has(r.client)||Object.values(CER.cells[r.item]||{}).some(c=>c.i!=null))).map(r=>r.item).concat(Object.keys(P.agg)));}
+   return new Set(CFG.repere.filter(r=>cl.has(r.client)).map(r=>r.item).concat(Object.keys(P.agg)));};
   let keep=0;Object.values(CER.cells).forEach(c=>Object.values(c).forEach(x=>{if(x.m!=null)keep++;}));
-  if(!confirm(`Import din „${f.name}” (foaia ${sheet}):\n• ${n} linii valabile (fără Cancelled), ${its.length} repere\n• valorile importate anterior se înlocuiesc; ${keep} celule modificate de mână rămân\n${unkTxt?'• coduri necunoscute (nu intră): '+unkTxt+'\n':''}\nContinui?`)){msg('Import anulat.');return;}
-  Object.keys(CER.cells).forEach(it=>{const c=CER.cells[it];Object.keys(c).forEach(k=>{delete c[k].i;if(c[k].m==null)delete c[k];});});
-  its.forEach(it=>{CER.cells[it]=CER.cells[it]||{};Object.entries(agg[it]).forEach(([k,q])=>{(CER.cells[it][k]=CER.cells[it][k]||{}).i=q;});});
-  CER.dates={};Object.entries(dts).forEach(([it,ws])=>{CER.dates[it]={};Object.entries(ws).forEach(([k,o])=>{CER.dates[it][k]=Object.entries(o).sort((a,b)=>a[0].split('.').reverse().join('').localeCompare(b[0].split('.').reverse().join('')));});});CER.importAt=new Date().toISOString();CER.importFile=f.name;CER.importUnk=unk;await saveDoc(K.cer,CER);msg('Import reușit: '+its.length+' repere, '+n+' linii.'+(unkTxt?' Necunoscute: '+unkTxt:''),'ok');render();}
+  const lines=srcs.map(src=>{const P=got[src];const unk=Object.entries(P.unk).map(([a,q])=>a+' ('+fmt(q)+')').join(', ');
+   return `• ${IMP_SRC[src].nume}: „${P.file}” — ${P.n} linii, ${Object.keys(P.agg).length} repere, de la ${P.minK||'—'}${P.dup?`, ${P.dup} linii duble ignorate`:''}${P.skip?`, ${P.skip} anulate`:''}${unk?`\n    coduri necunoscute (nu intră): ${unk}`:''}`;}).join('\n');
+  const lipsa=Object.keys(IMP_SRC).filter(s=>!got[s]).map(s=>IMP_SRC[s].nume);
+  /* la Mahle valorile au venit din Excel scrise de mână (albastru) — întrebăm dacă le înlocuim cu fișierul Mahle */
+  let mahM=[];if(got.mah&&got.mah.minK){itemsOf('mah').forEach(it=>{const c=CER.cells[it];if(c)Object.keys(c).forEach(k=>{if(k>=got.mah.minK&&c[k].m!=null)mahM.push([it,k]);});});}
+  const mahRepl=mahM.length?confirm(`La Mahle sunt ${mahM.length} celule scrise de mână (albastru, venite din MRC-ul din Excel).\n\nOK = le înlocuiesc cu cantitățile din fișierul Mahle (recomandat)\nCancel = le las cum sunt (fișierul Mahle nu le schimbă)`):false;
+  if(!confirm(`Import cereri clienți:\n${lines}\n\n• valorile importate înainte se înlocuiesc (nu se adună) la clienții de mai sus, de la prima săptămână din fișier\n• ${keep} celule scrise de mână rămân${lipsa.length?`\n• ${lipsa.join(', ')}: fără fișier acum — rămân cum sunt`:''}\n\nContinui?`)){msg('Import anulat.');return;}
+  CER.dates=CER.dates||{};
+  if(mahRepl)mahM.forEach(([it,k])=>{const c=CER.cells[it][k];delete c.m;if(c.i==null)delete CER.cells[it][k];});
+  srcs.forEach(src=>{const P=got[src];if(!P.minK)return;itemsOf(src).forEach(it=>{const c=CER.cells[it];if(c)Object.keys(c).forEach(k=>{if(k>=P.minK){delete c[k].i;if(c[k].m==null)delete c[k];}});
+    const dd=CER.dates[it];if(dd)Object.keys(dd).forEach(k=>{if(k>=P.minK)delete dd[k];});});});
+  const AG={},DT={};srcs.forEach(src=>{const P=got[src];
+   Object.entries(P.agg).forEach(([it,ws])=>Object.entries(ws).forEach(([k,q])=>{(AG[it]=AG[it]||{})[k]=(AG[it][k]||0)+q;}));
+   Object.entries(P.dts).forEach(([it,ws])=>Object.entries(ws).forEach(([k,o])=>{const t=((DT[it]=DT[it]||{})[k]=DT[it][k]||{});Object.entries(o).forEach(([ds,q])=>t[ds]=(t[ds]||0)+q);}));});
+  Object.entries(AG).forEach(([it,ws])=>{CER.cells[it]=CER.cells[it]||{};Object.entries(ws).forEach(([k,q])=>{(CER.cells[it][k]=CER.cells[it][k]||{}).i=q;});});
+  Object.entries(DT).forEach(([it,ws])=>{CER.dates[it]=CER.dates[it]||{};Object.entries(ws).forEach(([k,o])=>{CER.dates[it][k]=Object.entries(o).sort((a,b)=>a[0].split('.').reverse().join('').localeCompare(b[0].split('.').reverse().join('')));});});
+  CER.imports=CER.imports||{};const at=new Date().toISOString();srcs.forEach(src=>{CER.imports[src]={file:got[src].file,at,n:got[src].n};});
+  CER.importAt=at;CER.importFile=Object.keys(IMP_SRC).filter(s=>CER.imports[s]).map(s=>IMP_SRC[s].nume+': '+CER.imports[s].file).join(' · ');
+  CER.importUnk=Object.assign({},...srcs.map(s=>got[s].unk));
+  await saveDoc(K.cer,CER);msg('Import reușit: '+srcs.map(s=>IMP_SRC[s].nume+' '+got[s].n+' linii').join(', ')+'.','ok');render();}
  catch(e){console.error(e);msg('Import eșuat: '+(e.message||e),'bad');}};
 /* ---------- export Excel ---------- */
 $('bXls').onclick=async()=>{try{msg('Pregătesc Excelul…');const ys=yearsSel();const W=ALLW.filter(w=>ys.includes(w.y));const N=+CFG.orizont||9;
