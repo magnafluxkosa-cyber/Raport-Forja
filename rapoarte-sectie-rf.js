@@ -109,7 +109,7 @@ async function syncDate(date,onStep){if(!C()||!date)return null;const {docs,day}
  for(const d of dd){const t=d.content.templateSnapshot,v=V(d),u=utilajOf(t);const H=head(t,v);const ls=lines(t,v).filter(l=>l.buc>0);const all=lines(t,v);
   if(!ls.length){res.skip.push(u+(all[0]?' · '+all[0].reper:'')+' (fără reper sau fără bucăți bune)');}
   const totBuc=ls.reduce((a,l)=>a+l.buc,0)||1;const tm=team(t,v);const keepIds=new Set();
-  for(let k=0;k<ls.length;k++){const ln=ls[k],reper=ln.reper;if(onStep)onStep(u+' · '+reper);const id=idOf(d.doc_key,u==='MP'?ln.row:0);keepIds.add(id);
+  for(let k=0;k<ls.length;k++){const ln=ls[k],reper=ln.reper;if(onStep)onStep(u+' · '+reper);const id=idOf(d.doc_key,u==='MP'?ln.row:(ln.row===10?10:0));/* Forjă: reperul 2 are rândul lui în Forjate (…-10), nu îl suprascrie pe primul */keepIds.add(id);
    /* fișa de autocontrol: legată de ciocan (__ciocan) sau, altfel, după reper */
    const cand=ac.filter(a=>acMatch(a.content.templateSnapshot,reper));
    const own=cand.find(a=>canonUtilaj((a.content.changes||{}).__ciocan)===u)||cand.find(a=>!(a.content.changes||{}).__ciocan)||cand[0];
@@ -125,7 +125,8 @@ async function syncDate(date,onStep){if(!C()||!date)return null;const {docs,day}
    if(A.fisa)input.mp_autocontrol=A.fisa;
    try{const r=await c.save(sb,user,input,ops);if((r.ok||r.dup)&&blk){blk.used=true;}if(r.ok)res.ok.push(u+' · '+reper+(own?'':' (fără fișă de autocontrol)')+(tlFrom?'':' (minute standard 45+30)'));else res.bad.push('NU a trecut în Forjate '+u+' · '+reper+': '+(r.dup?r.miss.join(''):'lipsește '+r.miss.join(', ')));}catch(e){res.bad.push(u+' · '+reper+': eroare '+(e.message||e));}}
   /* MP: un reper scos de pe DD-51 → îi scot rândul din Forjate */
-  if(u==='MP'){for(const r of [9,10]){const id=idOf(d.doc_key,r);if(!keepIds.has(id)){try{await c.remove(sb,user,id);}catch(e){}}}}}
+  if(u==='MP'){for(const r of [9,10]){const id=idOf(d.doc_key,r);if(!keepIds.has(id)){try{await c.remove(sb,user,id);}catch(e){}}}}
+  else{const id2=idOf(d.doc_key,10);if(!keepIds.has(id2)){try{await c.remove(sb,user,id2);}catch(e){}}}}
  try{const ex=await dayCompressors(date);await c.syncCompresoareZi(sb,user,dmy(date),ex);res.comp=[...new Set(ex.map(x=>x.id))];}catch(e){res.bad.push('Urmărire utilaje (compresoare): '+(e.message||e));}
  /* DD-03: problemele utilajelor care NU au intrat în Forjate (fără producție / raport incomplet) merg direct în Probleme raportate */
  for(const B of blocks){const pid=dd03Id(B.doc.doc_key,B.i);const an=date.slice(0,4);
@@ -138,7 +139,7 @@ async function dayCompressors(date){const sb=api.sb();const out=[];for(const g o
   for(const d of docs){const t=d.content.templateSnapshot;const isDD=g==='forja'?!!FORJA_UTILAJ[t.id]:t.id==='DD-51';if(!isDD)continue;const v=api.valuesOf(t,d.content.changes||{},d.content.date||date);const sh=Number(g==='forja'?clean(v.C3):clean(v.B4))||1;compresoare(t,v,day).forEach(id=>out.push({id,shift:sh}));}}
  return out;}
 const dd03Id=(docKey,i)=>'rs-dd03-'+String(docKey).split(':').pop()+'-'+i;
-async function removeDoc(docKey,content){if(!C()||!content)return;if(content.templateSnapshot&&content.templateSnapshot.id==='DD-03'){for(let i=0;i<6;i++){try{await C().deleteProbleme(api.sb(),api.user(),dd03Id(docKey,i),String(content.date||'').slice(0,4));}catch(e){}}return;}if(!isDd51(content.templateSnapshot))return;const ids=utilajOf(content.templateSnapshot)==='MP'?[idOf(docKey,9),idOf(docKey,10)]:[idOf(docKey,0)];for(const id of ids){try{await C().remove(api.sb(),api.user(),id);}catch(e){console.warn(e);}}}
+async function removeDoc(docKey,content){if(!C()||!content)return;if(content.templateSnapshot&&content.templateSnapshot.id==='DD-03'){for(let i=0;i<6;i++){try{await C().deleteProbleme(api.sb(),api.user(),dd03Id(docKey,i),String(content.date||'').slice(0,4));}catch(e){}}return;}if(!isDd51(content.templateSnapshot))return;const ids=utilajOf(content.templateSnapshot)==='MP'?[idOf(docKey,9),idOf(docKey,10)]:[idOf(docKey,0),idOf(docKey,10)];for(const id of ids){try{await C().remove(api.sb(),api.user(),id);}catch(e){console.warn(e);}}}
 function report(res){if(!res)return '';let m='';if(res.ok.length)m+='În Forjate și Bonus lunar: '+res.ok.join('; ')+'. ';if(res.comp)m+='Urmărire utilaje: compresoare '+(res.comp.length?res.comp.length+' bifate':'niciunul bifat')+'. ';if(res.dup)m+='DD-03 dublat în aceeași zi: am luat doar cel mai nou. ';if(res.prob&&res.prob.length)m+='Probleme raportate din DD-03 (fără rând în Forjate): '+res.prob.join(', ')+'. ';if(res.bad.length)m+='Atenție — '+res.bad.join(' | ')+'. ';if(res.skip.length&&!res.ok.length&&!res.bad.length&&!(res.prob&&res.prob.length))m+='Nimic de trecut în Forjate încă: '+res.skip.join('; ')+'.';return m;}
 
 root.RSRF={_t:{lines,head,team,checklist,autocontrol,dd03Blocks,canonUtilaj,compresoare},attach(a){api=a;},isTarget,syncDate,removeDoc,report};
