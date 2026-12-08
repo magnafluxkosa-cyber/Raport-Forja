@@ -1062,7 +1062,7 @@
 <div class="modal-body">
 <div class="tt-operator-sheets-tools">
 <input autocomplete="off" id="operatorSheetsSearch" placeholder="Caută operator, dată, reper, schimb..." type="text"/>
-<button class="btn secondary" id="btnRefreshOperatorSheets" type="button">Reîncarcă fișe</button>
+<button class="btn secondary" id="btnRefreshOperatorSheets" type="button">Reîncarcă fișe</button><button class="btn secondary" id="btnBackfillTracking" type="button" title="Adaugă în Urmărire temperaturi TT fișele care nu au ajuns acolo">Recuperează urmărirea TT</button>
 <span class="chip warn" id="operatorSheetsMsg">Fișele se salvează automat în cloud.</span>
 </div>
 <div class="tt-operator-sheets-wrap">
@@ -2170,6 +2170,7 @@
       function trackingNaturalKeyBare(row){
         return [
           String(row && row.date_iso || '').slice(0,10),
+          String(row && row.shift || '').trim(),
           norm(row && row.operator_tt || ''),
           String(row && row.reper_slot || ''),
           String(row && row.nr_crt || '')
@@ -2324,7 +2325,50 @@
           markAdminManualDirty('Modificări nesalvate - apasă Salvează modificările');
         } else {
           setChip(els.modeChip, 'Modificări nesalvate în urmărire TT', 'warn');
+          /* trimite singur în cloud (înainte se trimitea doar la „Schimbă operator”) */
+          trackingSaveTimer = setTimeout(function runTrackingSave(){
+            if(trackingSaveBusy){ trackingSaveTimer = setTimeout(runTrackingSave, 1500); return; }
+            trackingSaveTimer = null;
+            saveTrackingNow().catch(function(error){ console.warn(error); });
+          }, 5000);
         }
+      }
+      function flushTrackingSave(){
+        if(!state.trackingDirty || isAdminManualSaveMode() || state.loadingOperatorSheet || state.suppressTrackingSave) return;
+        if(trackingSaveTimer){ clearTimeout(trackingSaveTimer); trackingSaveTimer = null; }
+        saveTrackingNow().catch(function(error){ console.warn(error); });
+      }
+      document.addEventListener('visibilitychange', function(){ if(document.visibilityState === 'hidden') flushTrackingSave(); });
+      window.addEventListener('pagehide', flushTrackingSave);
+
+      /* Admin: refă rândurile de urmărire TT din fișele operatorilor salvate în cloud care nu au ajuns în urmărire */
+      async function backfillTrackingFromSheets(){
+        if(!isAdminAccount()) return;
+        setChip(els.operatorSheetsMsg, 'Caut fișele fără rânduri în urmărire...', 'warn');
+        var sheets = await loadOperatorSheets(true);
+        var doc = await fetchDoc(TRACKING_DOC_KEY) || {};
+        var have = new Set((Array.isArray(doc.rows) ? doc.rows : []).map(function(r){ return trackingSourceId(r); }).filter(Boolean));
+        var missing = (sheets || []).filter(function(sh){ return sh && sh.id && sheetHasContent(sh) && !have.has(String(sh.id)); });
+        if(!missing.length){ setChip(els.operatorSheetsMsg, 'Toate fișele sunt deja în urmărirea TT', 'ok'); alert('Toate fișele operatorilor sunt deja în Urmărire temperaturi TT.'); return; }
+        if(!confirm(missing.length + ' fișe nu au ajuns în Urmărire temperaturi TT. Le adaug acum?')) { setChip(els.operatorSheetsMsg, 'Anulat', 'warn'); return; }
+        var snapshot = captureSheetSnapshotForPdf();
+        var previous = { isViewingOperatorSheet:state.isViewingOperatorSheet, adminSheetSnapshot:state.adminSheetSnapshot, adminManualDirty:state.adminManualDirty };
+        var newRows = [], done = 0;
+        try{
+          missing.forEach(function(sh){
+            applySheetData(sh);
+            var rows = collectTrackingRows();
+            if(rows.length){ newRows = newRows.concat(rows); done++; }
+          });
+        }finally{
+          restoreSheetSnapshotForPdf(snapshot, previous);
+        }
+        if(!newRows.length){ setChip(els.operatorSheetsMsg, 'Fișele găsite nu au măsurători de adăugat', 'warn'); return; }
+        var fresh = await fetchDoc(TRACKING_DOC_KEY) || {};
+        var all = mergeTrackingRows(Array.isArray(fresh.rows) ? fresh.rows.slice() : [], newRows, null);
+        await upsertDoc(TRACKING_DOC_KEY, { page_key:'urmarire-temperaturi-tt', source_page_key:PAGE_KEY, schema_version:1, rows:all, updated_at:new Date().toISOString() });
+        setChip(els.operatorSheetsMsg, 'Adăugate în urmărire: ' + done + ' fișe, ' + newRows.length + ' rânduri', 'ok');
+        alert('Am adăugat în Urmărire temperaturi TT ' + done + ' fișe (' + newRows.length + ' rânduri).');
       }
 
 
@@ -6021,6 +6065,8 @@
         if(els.btnRefreshTrackingTT) els.btnRefreshTrackingTT.addEventListener('click', function(){ openTrackingTTModal().catch(function(err){ setChip(els.trackingTTMsg, 'Eroare la reîncărcare', 'bad'); console.warn(err); }); });
         if(els.btnRefreshOperatorSheets) els.btnRefreshOperatorSheets.addEventListener('click', function(){ loadOperatorSheets(true).then(renderOperatorSheetsList).catch(function(err){ setChip(els.operatorSheetsMsg, 'Eroare la reîncărcare', 'bad'); console.warn(err); }); });
         if(els.operatorSheetsSearch) els.operatorSheetsSearch.addEventListener('input', renderOperatorSheetsList);
+        var btnBackfill = document.getElementById('btnBackfillTracking');
+        if(btnBackfill){ btnBackfill.addEventListener('click', function(){ backfillTrackingFromSheets().catch(function(err){ setChip(els.operatorSheetsMsg, 'Eroare la recuperare', 'bad'); alert('Nu am putut recupera urmărirea TT: ' + (err && err.message || err)); }); }); }
         if(els.btnAddTempRow) els.btnAddTempRow.addEventListener('click', function(){ addTempSettingsRow(''); });
         if(els.btnSaveTempSettings) els.btnSaveTempSettings.addEventListener('click', function(){ saveTempSettingsFromPanel(); });
         if(els.tempSettingsSearch) els.tempSettingsSearch.addEventListener('input', filterTempSettingsRows);
