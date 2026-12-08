@@ -3992,6 +3992,12 @@ async function applyDomPermissions(pageKey, root, options) {
 
   function isOperatorSheetPage(pageKey) {
     pageKey = normalize(String(pageKey || '')).replace(/\s+/g, '-');
+    /* Operator debitare: butonul Dashboard e ascuns doar pentru contul operatorului (debitare@pre.local);
+       admin / șefii care deschid foaia îl văd. */
+    if (pageKey === 'operator-debitare') {
+      var em = normalize(readStorage('rf_user_email') || readStorage('user_email') || readStorage('email'));
+      return !em || em === 'debitare@pre.local';
+    }
     return !!OPERATOR_SHEET_PAGES_NO_DASHBOARD[pageKey];
   }
 
