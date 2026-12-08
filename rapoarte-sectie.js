@@ -56,7 +56,9 @@ const canWrite=()=>!!(key?perms.can_edit:perms.can_add);
 const message=text=>$('status').textContent=text;
 const current=()=>values(t,changes,$('date').value);
 let planRows=null;
-function nextMpReper(date){if(!planRows||!/^\d{4}-\d{2}-\d{2}$/.test(date||''))return '';const d=Date.parse(date+'T00:00:00Z');for(let i=1;i<=14;i++){const x=new Date(d+i*864e5).toISOString().slice(0,10);const rep=String(planRows.find(r=>r.data===x)?.slots?.MP?.reper??'').trim();if(rep)return rep;}return '';}
+/* Planificare Forjă poate avea mai multe rânduri pe aceeași zi (al doilea reper / alt utilaj pe rândul 2): le unesc pe zi, pe fiecare utilaj primul reper completat */
+let _pmSrc=null,_pmOut=[];function planMergedRows(){if(_pmSrc===planRows)return _pmOut;_pmSrc=planRows;const by=new Map();for(const r of planRows||[]){if(!r||!r.data)continue;let m=by.get(r.data);if(!m){m={...r,slots:{}};by.set(r.data,m);}for(const [k,v] of Object.entries(r.slots||{})){const cur=m.slots[k];const has=x=>String(x?.reper||'').trim()!==''||Number(x?.planificat)>0;if(!cur||(!has(cur)&&has(v)))m.slots[k]=v;}}_pmOut=Array.from(by.values()).sort((a,b)=>a.data.localeCompare(b.data));return _pmOut;}
+function nextMpReper(date){if(!planRows||!/^\d{4}-\d{2}-\d{2}$/.test(date||''))return '';const d=Date.parse(date+'T00:00:00Z');for(let i=1;i<=14;i++){const x=new Date(d+i*864e5).toISOString().slice(0,10);const rep=String(planMergedRows().find(r=>r.data===x)?.slots?.MP?.reper??'').trim();if(rep)return rep;}return '';}
 const DD03_SLOTS={'5T CH':'5 T CHINA','1,25 T':'1,25 T','2,5 T':'2,5 T','3T-BR':'3 T BR','3T ZR':'3 T ZR'};
 const ZILE_RO=['Duminică','Luni','Marți','Miercuri','Joi','Vineri','Sâmbătă'];
 const DD03_HOLIDAYS=new Set(['2026-01-01','2026-01-02','2026-01-24','2026-04-10','2026-04-13','2026-05-01','2026-06-01','2026-08-15','2026-11-30','2026-12-01','2026-12-25','2026-12-26','2027-01-01','2027-01-02','2027-01-24','2027-04-30','2027-05-01','2027-05-03','2027-06-01','2027-06-20','2027-06-21','2027-08-15','2027-11-30','2027-12-01','2027-12-25','2027-12-26']);
@@ -70,7 +72,7 @@ function dd03Fill(data){
  dd03Meta={};
  if(!planRows||!$('date').value)return;
  const dv=$('date').value;const iso=/^\d{4}-\d{2}-\d{2}$/.test(dv)?dv:dv.split('.').reverse().join('-');
- const rows=planRows.filter(r=>r&&r.data).sort((a,b)=>a.data.localeCompare(b.data));
+ const rows=planMergedRows();
  
  const target=rows.find(r=>r.data>iso&&dd03Workday(r.data)&&dd03Planned(r))||null;
  const dayLine=target?ZILE_RO[new Date(target.data+'T12:00:00').getDay()]+' '+target.data.split('-').reverse().join('.'):'';
@@ -135,7 +137,7 @@ const LINE_FAM={
 const PLAN_SLOT={'2,5 T':'2,5 T','3 T BR':'3,15 T Br · Elind 900','3 T ZR':'3 T ZR'};
 const lOpt=(tt,k)=>tt&&tt.line&&tt.line.vars?tt.line.vars[k]:LINE_OPT[k];const lOpts=tt=>tt.line.vars?(tt.line.opts||Object.keys(tt.line.vars)):LINE_FAM[tt.line.fam].opts;
 function lineValues(t,key){if(t.line.vars)return Object.assign({},(t.line.vars[key]||{}).vals);const o=LINE_OPT[key],fam=LINE_FAM[t.line.fam];const g=fam.gen[o.gen]||['',''];const c=t.line.cells;return {[c.inc]:g[0],[c.par]:g[1],[c.apl]:o.apl,[c.mat]:o.ciocan,[c.deb]:o.deb,[c.cal]:o.cal};}
-function plannedLine(t){if(!planRows||!t.line||t.line.vars)return '';const d=$('date').value;const row=planRows.find(r=>r.data===d);if(!row)return '';const base=String(t.line.reper||'').slice(0,8);for(const [slot,key] of Object.entries(PLAN_SLOT)){const rep=String(row.slots?.[slot]?.reper||'').replace(/\s/g,'');if(base&&rep.startsWith(base)&&lOpts(t).includes(key))return key;}return '';}
+function plannedLine(t){if(!planRows||!t.line||t.line.vars)return '';const d=$('date').value;const row=planMergedRows().find(r=>r.data===d);if(!row)return '';const base=String(t.line.reper||'').slice(0,8);for(const [slot,key] of Object.entries(PLAN_SLOT)){const rep=String(row.slots?.[slot]?.reper||'').replace(/\s/g,'');if(base&&rep.startsWith(base)&&lOpts(t).includes(key))return key;}return '';}
 function setLine(key,mark){if(!t.line||!lOpt(t,key))return;Object.assign(changes,lineValues(t,key));changes.__ciocan=key;if(mark)changed();}
 function syncLineUI(){let box=$('lineBox');if(!box){box=document.createElement('label');box.id='lineBox';box.style.cssText='display:flex;flex-direction:column;gap:4px;font-weight:600;font-size:13px;margin-left:8px';box.textContent='Ciocan / linie';const s=document.createElement('select');s.id='lineSel';s.style.cssText='padding:8px;min-width:230px;font:inherit;font-weight:600;border:2px solid #267eb6;border-radius:6px';box.append(s);$('date').closest('label')?.after(box)||$('date').after(box);s.onchange=()=>{if(!canWrite())return;setLine(s.value,true);render();message('Itinerarul a fost actualizat pentru '+lOpt(t,s.value).label+'.');};}
  const sel=$('lineSel');if(!t||!t.line){box.hidden=true;return;}box.hidden=false;sel.disabled=!canWrite();box.firstChild.nodeValue=t.line.vars?(t.line.title||'Variantă'):'Ciocan / linie';
@@ -251,12 +253,12 @@ const normK=s=>String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
 function dayDd51Id(){if(t&&/^DD-51/.test(t.id))lastDd51=t.id;return lastDd51||(templates.find(x=>/^DD-51/.test(x.id))||{}).id||'';}
 function dayReper(){const d=$('date').value;if(lastRepDate!==d){lastRep='';lastRepDate=d;}
  if(t&&/^DD-51/.test(t.id)){const c=dd51Cfg();const r=String(current()[c?c.reper:'B9']??'').trim();if(r){lastRep=r;return r;}}
- if(lastRep)return lastRep;const tp=templates.find(x=>x.id===dayDd51Id());const slot=(tp&&tp.dd51&&tp.dd51.slot)||(GROUP==='maxipresa'?'MP':'');const row=(planRows||[]).find(r=>r&&r.data===d);return String(row?.slots?.[slot]?.reper||'').trim();}
+ if(lastRep)return lastRep;const tp=templates.find(x=>x.id===dayDd51Id());const slot=(tp&&tp.dd51&&tp.dd51.slot)||(GROUP==='maxipresa'?'MP':'');const row=planMergedRows().find(r=>r&&r.data===d);return String(row?.slots?.[slot]?.reper||'').trim();}
 function acTemplateFor(rep){const k=normK(rep);if(!k)return null;const ac=templates.filter(x=>!/^DD-/.test(x.id));return ac.find(x=>normK(x.id)===k)||ac.find(x=>normK(x.id)==='FC'+k)||ac.find(x=>normK(x.id).endsWith(k))||ac.find(x=>normK(x.id).includes(k))||null;}
 const NOT_REP=/^(CONCEDIU|MENTENAN|REGLAJ|CFS|REVIZI|DEFECT|INVENTAR|PROB)/i;
 /* Forjă: DD-03 + pentru fiecare ciocan care lucrează în ziua respectivă (din Planificare Forjă) DD-51 + autocontrolul reperului lui */
 function dayItems(){const out=[],seen=new Set();const add=(id,label)=>{if(id&&!seen.has(id)&&templates.some(x=>x.id===id)){seen.add(id);out.push({id,label});}};
- if(GROUP==='forja'){add('DD-03','DD-03');const d=$('date').value;const row=(planRows||[]).find(r=>r&&r.data===d);const dd=templates.filter(x=>/^DD-51/.test(x.id)&&x.dd51&&x.dd51.slot);
+ if(GROUP==='forja'){add('DD-03','DD-03');const d=$('date').value;const row=planMergedRows().find(r=>r&&r.data===d);const dd=templates.filter(x=>/^DD-51/.test(x.id)&&x.dd51&&x.dd51.slot);
   let work=dd.filter(x=>{const rp=String(row?.slots?.[x.dd51.slot]?.reper||'').trim();return rp&&!NOT_REP.test(rp);});if(t&&/^DD-51/.test(t.id)&&!work.some(x=>x.id===t.id))work.push(templates.find(x=>x.id===t.id));if(!work.length&&dayDd51Id())work=[templates.find(x=>x.id===dayDd51Id())];
   for(const x of work){const u=x.title.replace(/^DD-51\s*·\s*/,'');let rp=String(row?.slots?.[x.dd51.slot]?.reper||'').trim();if(t&&t.id===x.id){const v=String(current()[x.dd51.reper]??'').trim();if(v)rp=v;}add(x.id,'DD-51 · '+u);const ac=acTemplateFor(rp);if(ac)add(ac.id,'Autocontrol '+rp+' · '+u);const rp2=dayReper2(x.dd51.slot);if(rp2&&rp2!==rp&&!NOT_REP.test(rp2)){const ac2=acTemplateFor(rp2);if(ac2)add(ac2.id,'Autocontrol '+rp2+' · '+u);}}
   return out;}
