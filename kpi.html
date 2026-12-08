@@ -1185,29 +1185,46 @@
       }
 
       function buildProgramRowsFromForjateHours(rows){
+        /* Un raport cu 2 repere în aceeași tură are 2 rânduri în Forjate (ex. 6,62 h + 1,38 h).
+           Orele se adună pe rândurile diferite ale aceleiași ture; la același rând salvat de mai multe ori se ia ultimul. */
         const map = new Map();
         (rows || []).forEach(row => {
           const hours = Number(row.hours);
           if (!(hours > 0)) return;
           const key = programKeyFromParts(row.date, row.equipment, row.shift);
           if (!key) return;
-          const previous = map.get(key);
           const stamp = timestampFromAny(row.updatedAt);
+          const partKey = String(row.reportId || '') || (String(row.reper || '') + '|' + hours);
+          if (!map.has(key)) map.set(key, { date: row.date, equipment: row.equipment, shift: row.shift, parts: new Map() });
+          const entry = map.get(key);
+          const previous = entry.parts.get(partKey);
           if (previous && previous._stamp > stamp) return;
-          map.set(key, {
-            date: row.date,
-            equipment: row.equipment,
-            shift: row.shift,
-            hours,
-            source: 'raport-forja',
-            reportId: row.reportId || '',
-            reper: row.reper || '',
-            realized: row.realized || 0,
-            updatedAt: row.updatedAt || '',
-            _stamp: stamp
-          });
+          entry.parts.set(partKey, { hours, reportId: row.reportId || '', reper: row.reper || '', realized: row.realized || 0, updatedAt: row.updatedAt || '', _stamp: stamp });
         });
-        return Array.from(map.values()).map(({_stamp, ...row}) => row);
+        return Array.from(map.values()).map(entry => {
+          /* se adună doar rândurile aceluiași raport (id rs-…-9 și rs-…-10); dacă tura are rapoarte diferite, rămâne cel mai nou */
+          const groups = new Map();
+          Array.from(entry.parts.values()).forEach(part => {
+            const m = String(part.reportId || '').match(/^(rs-.+)-(\d{1,2})$/);
+            const base = m ? m[1] : (part.reportId || part.reper);
+            if (!groups.has(base)) groups.set(base, []);
+            groups.get(base).push(part);
+          });
+          const parts = Array.from(groups.values()).sort((x, y) => Math.max(...y.map(p => p._stamp)) - Math.max(...x.map(p => p._stamp)))[0] || [];
+          const total = Math.round(parts.reduce((sum, part) => sum + part.hours, 0) * 100) / 100;
+          const latest = parts.slice().sort((x, y) => y._stamp - x._stamp)[0] || {};
+          return {
+            date: entry.date,
+            equipment: entry.equipment,
+            shift: entry.shift,
+            hours: total,
+            source: 'raport-forja',
+            reportId: parts.map(part => part.reportId).filter(Boolean).join(',') || latest.reportId || '',
+            reper: parts.map(part => part.reper).filter(Boolean).join(', '),
+            realized: parts.reduce((sum, part) => sum + (part.realized || 0), 0),
+            updatedAt: latest.updatedAt || ''
+          };
+        });
       }
 
       function mergeProgramRowsWithReportHours(existingRows, reportRows){
