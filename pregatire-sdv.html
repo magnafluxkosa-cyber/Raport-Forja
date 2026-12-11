@@ -1404,12 +1404,20 @@ document.addEventListener('input',e=>{if(e.target.id==='ciQ'||e.target.id==='ciS
 document.addEventListener('change',e=>{if(e.target.id==='ciS')renderCinv();});
 document.addEventListener('click',e=>{const td=e.target.closest('#ciL td[data-ck]');if(!td||!canWrite)return;const k=td.dataset.ck,[n,nr,rp]=k.split('|');const old=(CLOC[k]||{}).t||'';
  const v=prompt('Locația pentru '+n+' '+nr+' · '+rp+' (raft, dulap, portmatriță …):',old);if(v===null)return;const t=v.trim();if(t)CLOC[k]={t,at:TODAY,by:USER_NAME};else delete CLOC[k];renderCinv();});
+/* Salvare fără suprascriere: pentru fișe se trimit DOAR fișele schimbate în această pagină, peste versiunea proaspătă din cloud
+   (înainte, o pagină rămasă deschisă de ieri putea rescrie tot anul cu datele ei vechi și ștergea ce s-a completat între timp pe alt calculator) */
+let BASE={},MAT_TS=null,MAT_CONFLICT=false;
+function fiseDirty(fise){const out=[];const ys=new Set([...Object.keys(fise),...[...DELETED].map(id=>id.slice(0,4))]);[...ys].forEach(y=>{const o=fise[y]||{},b=BASE[y]||{};const ch=Object.keys(o).filter(id=>JSON.stringify(o[id])!==b[id]);const dl=[...DELETED].filter(id=>id.slice(0,4)===y&&!(ST[id]&&ST[id].created)&&(SAVED.fise[y]||{})[id]!==undefined);if(ch.length||dl.length)out.push({y,ch,dl,o});});return out;}
 async function autosave(){if(!canWrite||saving)return;const fise=snapFise(),mat=snapMat();const jobs=[];
- const ys=new Set([...Object.keys(fise),...[...DELETED].map(id=>id.slice(0,4))]);[...ys].forEach(y=>{const o=fise[y]||{};const merged=Object.assign({},SAVED.fise[y]||{},o);DELETED.forEach(id=>{if(id.slice(0,4)===y&&!(ST[id]&&ST[id].created))delete merged[id];});const js=JSON.stringify(merged);if(LASTSNAP['f'+y]!==js)jobs.push(['scularie-sdv:fise:'+y,{jobs:merged},'f'+y,js,y,merged]);});
- const ms=JSON.stringify(mat);if(LASTSNAP.mat!==ms)jobs.push(['scularie-sdv:matrite',mat,'mat',ms]);
+ fiseDirty(fise).forEach(d=>jobs.push(['fise',d]));
+ const ms=JSON.stringify(mat);if(LASTSNAP.mat!==ms&&!MAT_CONFLICT)jobs.push(['scularie-sdv:matrite',mat,'mat',ms]);
  const cs=JSON.stringify(CLOC);if(LASTSNAP.cloc!==cs)jobs.push(['scularie-sdv:componente',{loc:CLOC},'cloc',cs]);
  if(!jobs.length)return;saving=true;const el=document.getElementById('saveSt');el.textContent='Se salvează…';el.className='savest dirty';
- try{for(const [k,c,key,js,y,merged] of jobs){await putDoc(k,Object.assign({updated_at:new Date().toISOString(),updated_by:USER_NAME},c));LASTSNAP[key]=js;if(y)SAVED.fise[y]=merged;}
+ try{for(const [k,c,key,js] of jobs){
+   if(k==='fise'){const {y,ch,dl,o}=c;const dk='scularie-sdv:fise:'+y;const fresh=(await getDoc(dk))?.jobs||{};const merged=Object.assign({},fresh);ch.forEach(id=>{merged[id]=o[id];});dl.forEach(id=>{delete merged[id];});
+    await putDoc(dk,{updated_at:new Date().toISOString(),updated_by:USER_NAME,jobs:merged});SAVED.fise[y]=merged;BASE[y]=BASE[y]||{};ch.forEach(id=>{BASE[y][id]=JSON.stringify(o[id]);});continue;}
+   if(k==='scularie-sdv:matrite'){const cur=await getDoc(k);const ts=cur&&cur.updated_at||null;if(MAT_TS&&ts&&ts!==MAT_TS){MAT_CONFLICT=true;el.textContent='Matrițele au fost modificate pe alt calculator — apasă F5 (modificările de aici la matrițe nu s-au salvat)';el.className='savest bad';saving=false;return;}}
+   const ts2=new Date().toISOString();await putDoc(k,Object.assign({updated_at:ts2,updated_by:USER_NAME},c));LASTSNAP[key]=js;if(k==='scularie-sdv:matrite')MAT_TS=ts2;}
   if(LASTSNAP.mat===ms)SAVED.mat=mat;el.textContent='Salvat '+new Date().toLocaleTimeString('ro-RO',{hour:'2-digit',minute:'2-digit'});el.className='savest';}
  catch(e){el.textContent='Nu s-a salvat: '+(e.message||e);el.className='savest bad';}finally{saving=false;}}
 
@@ -1441,17 +1449,17 @@ async function boot(){
  sb=ERPAuth.getSupabaseClient();const pm=acc.permissions||{};canWrite=auth.role==='admin'||!!(pm.can_add||pm.can_edit);
  USER_NAME=String(auth.user?.user_metadata?.full_name||auth.user?.email||'').split('@')[0];
  const y=+TODAY.slice(0,4);
- let [pl,f1,f0,fs1,fs0,mat]=await Promise.all([getDoc('planificare-forja'),getDoc('forjate:'+y),getDoc('forjate:'+(y-1)),getDoc('scularie-sdv:fise:'+y),getDoc('scularie-sdv:fise:'+(y-1)),getDoc('scularie-sdv:matrite')]);
+ let [pl,f1,f0,fs1,fs0,mat,fs2]=await Promise.all([getDoc('planificare-forja'),getDoc('forjate:'+y),getDoc('forjate:'+(y-1)),getDoc('scularie-sdv:fise:'+y),getDoc('scularie-sdv:fise:'+(y-1)),getDoc('scularie-sdv:matrite'),getDoc('scularie-sdv:fise:'+(y+1)).catch(()=>null)]);MAT_TS=mat&&mat.updated_at||null;
  FORJ=forjRows(f0).concat(forjRows(f1));
  try{const lg=await getDoc('forjate');HISTF=FORJ.concat(forjRows(lg));}catch(e){HISTF=FORJ.slice();}
  try{const ix=await getDoc('program-sdv:index');const its=(ix&&Array.isArray(ix.items)?ix.items:[]).filter(i=>String(i.d2||i.d1||'')>=addD(TODAY,-400));const ps=await Promise.all(its.map(i=>getDoc('program-sdv:'+i.id).catch(()=>null)));PROGDOCS=ps.filter(Boolean).map((P,ix)=>Object.assign({id:its[ix]?.id},P));PROGROWS=progRows(PROGDOCS.filter(P=>String(P.d2||P.d1||'')>=addD(TODAY,-90)));}catch(e){PROGROWS=[];PROGDOCS=[];}
  try{const pf=await getDoc('pontaj-forja');SCULERI=sculeriDinPontaj(pf);}catch(e){SCULERI=[];}
  try{const cl=await getDoc('scularie-sdv:componente');CLOC=(cl&&cl.loc)||{};}catch(e){CLOC={};}LASTSNAP.cloc=JSON.stringify(CLOC);
- SAVED.fise[y]=fs1?.jobs||{};SAVED.fise[y-1]=fs0?.jobs||{};SAVED.mat=mat;
+ SAVED.fise[y]=fs1?.jobs||{};SAVED.fise[y-1]=fs0?.jobs||{};SAVED.fise[y+1]=fs2?.jobs||{};SAVED.mat=mat;
  INV0=mat?.inv0||'';if(!INV0){INV0=TODAY;FRESH=true;if(mat&&(mat.st||mat.ev))ARH={d:TODAY,st:mat.st||{},ev:mat.ev||[]};if(mat){mat=Object.assign({},mat,{st:{},ev:[]});}}else{ARH=mat.arh||null;REC=Array.isArray(mat.rec)?mat.rec:[];if(Array.isArray(mat.del))DELD=new Set(mat.del);}
  if(mat){if(mat.ovr)OVR=mat.ovr;if(Array.isArray(mat.mahle))MAHLE=new Set(mat.mahle);if(Array.isArray(mat.ev))EVLOG=mat.ev;if(mat.lim){['F','M','H'].forEach(k=>{if(mat.lim[k])document.getElementById('l'+k).value=mat.lim[k];});}}
- buildJobs(pl,Object.assign({},SAVED.fise[y-1],SAVED.fise[y]));buildDies(mat);applyProg();buildHist();
- Object.entries(snapFise()).forEach(([yy,o])=>{LASTSNAP['f'+yy]=JSON.stringify(Object.assign({},SAVED.fise[yy]||{},o));});JOBS.forEach(j=>{const st=ST[j.id];if(!st||!st.created)return;const y=j.d1.slice(0,4);const was=SAVED.fise[y]?.[j.id]?.st?.lucrA||'';if(was!==(st.lucrA||''))LASTSNAP['f'+y]='';});LASTSNAP.mat=FRESH?'':JSON.stringify(snapMat());
+ buildJobs(pl,Object.assign({},SAVED.fise[y-1],SAVED.fise[y],SAVED.fise[y+1]));buildDies(mat);applyProg();buildHist();
+ Object.entries(snapFise()).forEach(([yy,o])=>{BASE[yy]={};Object.keys(o).forEach(id=>{BASE[yy][id]=JSON.stringify(o[id]);});});JOBS.forEach(j=>{const st=ST[j.id];if(!st||!st.created)return;const y=j.d1.slice(0,4);const was=SAVED.fise[y]?.[j.id]?.st?.lucrA||'';if(was!==(st.lucrA||'')&&BASE[y])delete BASE[y][j.id];});LASTSNAP.mat=FRESH?'':JSON.stringify(snapMat());
  job=JOBS.find(j=>j.d2>=TODAY)||JOBS[0]||null;
  document.getElementById('planTitle').textContent='Ce trebuie pregătit · '+ro(TODAY)+' – '+ro(addD(TODAY,14));
  document.getElementById('fD1').value=addD(TODAY,-30);document.getElementById('fD2').value=addD(TODAY,14);
