@@ -5174,3 +5174,14 @@ async function applyDomPermissions(pageKey, root, options) {
   script.onerror = () => { window.__kadActionNoticeLoader = false; };
   document.head.appendChild(script);
 })();
+
+/* Beculețe de Crăciun (pornite/oprite din HELPER-ACL) — încarcă kad-lumini.js de lângă rf-config.js */
+(function(){
+  try {
+    if (window.__KAD_LUMINI_LOADER__) return; window.__KAD_LUMINI_LOADER__ = true;
+    var me = document.currentScript && document.currentScript.src || '';
+    var src = me ? me.replace(/rf-config\.js(\?.*)?$/, 'kad-lumini.js?v=20261211') : './kad-lumini.js?v=20261211';
+    var s = document.createElement('script'); s.src = src; s.defer = true;
+    (document.head || document.documentElement).appendChild(s);
+  } catch (_) {}
+})();
