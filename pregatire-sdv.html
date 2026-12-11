@@ -1138,7 +1138,7 @@ function updInfo(){const el=document.getElementById('fInfo');if(!job){el.innerHT
  const run=pf?`În producție din <b style="font-size:16px;color:#fff">${ro(st.predAt)}</b> · <b>${pf.buc.toLocaleString('ro-RO')}</b> buc făcute${pf.zile?` în ${pf.zile} ${pf.zile===1?'zi':'zile'}`:''}`
   :ri.running?`Lucrează deja din <b style="font-size:16px;color:#fff">${ro(ri.from)}</b> · <b>${ri.buc.toLocaleString('ro-RO')}</b> buc făcute în ${ri.zile} ${ri.zile===1?'zi':'zile'} <small>(Forjate, până la ${ro(ri.last)})</small>`
   :`<small>Nu lucrează acum pe ${esc(u)}${ri.lastRep?` (ultima zi raportată: ${esc(ri.lastRep)}, ${ro(ri.lastOn)})`:''}</small>`;
- el.innerHTML=`<span>Utilaj <span class="u">${esc(u)}</span></span><span>Reper <span class="u">${esc(job.rep)}</span>${st.rezFor?' <small>(rezervă)</small>':''}</span><span>${run}</span>${dies}`;}
+ el.innerHTML=`<span>Utilaj <span class="u">${esc(u)}</span></span><span>Reper <span class="u">${esc(job.rep)}</span>${st.rezFor?' <small>(rezervă)</small>':''}${st.movedFrom&&st.movedFrom.length?` <small title="Reperul a fost mutat în Planificare forjă; fișa completată pe ziua veche a fost preluată aici">(preluată din fișa din ${st.movedFrom.map(ro).join(', ')})</small>`:''}</span><span>${run}</span>${dies}`;}
 function updComp(){updRow();const el=document.getElementById('fComp');if(!job||!ST[job.id]){el.innerHTML='';el.className='fcomp';return;}const st=ST[job.id];
  const miss=sh==='LVD'?lvdMissing(job,st):ddMissing(job,st);const what=sh==='LVD'?'Stanța':(st.rezFor?'Rezerva':'Matrițele');
  el.className='fcomp '+(miss.length?'no':'ok');el.innerHTML=miss.length?`<b>${what}: mai trebuie completat</b> — ${miss.map(esc).join(', ')}`:`<b>✓ ${what}: fișă completă</b> — în Orar butonul e verde. <button type="button" class="ab" data-goorar="1" style="margin-left:8px">← Înapoi la Orar</button>`;}
@@ -1333,8 +1333,22 @@ function buildJobs(planDoc,stored){
  out.forEach(c=>{c.id=c.d1+'|'+c.u+'|'+normR(c.rep);c.d=ro(c.d1);c.plan=true;
   /* dacă fișa sculerului a fost făcută pe altă zi din același interval (ex. planificarea s-a schimbat), o păstrăm pe aceea */
   if(!(stored[c.id]&&stored[c.id].st&&stored[c.id].st.created)){const alt=Object.keys(stored).find(id=>{const p=id.split('|');return p.length===3&&p[1]===c.u&&normR(p[2])===normR(c.rep)&&c.zile.includes(p[0])&&stored[id].st&&stored[id].st.created;});if(alt)c.id=alt;}});
+ /* reper MUTAT în planificare pe altă zi: fișa făcută pe ziua veche (care nu mai e planificată și n-a intrat în producție) se preia pe ziua nouă */
+ const MOVED=new Set();{const planIds=new Set(out.map(c=>c.id));const has=o=>!!(o&&Object.keys(o).length);const filled=id=>{const t=stored[id]&&stored[id].st;return !!(t&&(has(t.LVD)||has(t.DD121)||has(t.CAL)));};
+  const dd=(a,b)=>Math.round((Date.parse(a+'T12:00')-Date.parse(b+'T12:00'))/864e5);
+  out.forEach(c=>{const U=normU(c.u),R=normR(c.rep);
+   const orph=Object.keys(stored).filter(id=>{if(planIds.has(id)||MOVED.has(id)||id===c.id)return false;const p=id.split('|');if(p.length!==3||p[1]!==c.u||normR(p[2])!==R||!filled(id))return false;const d=p[0];if(Math.abs(dd(d,c.d1))>60)return false;
+    const lo=d<c.d1?d:c.d1,hi=d<c.d1?c.d1:d;return !FORJ.some(r=>r.u===U&&r.rep===R&&r.d>=addD(lo,-2)&&r.d<hi);}).sort((a,b)=>b.localeCompare(a));
+   if(!orph.length)return;
+   const base=Object.assign({LVD:{},DD121:{},pred:false,mahle:false,xf:0,prep:{}},JSON.parse(JSON.stringify((stored[c.id]&&stored[c.id].st)||{})));
+   const SKIP=new Set(['pred','predAt','dest','rezFor','lucrA','created','movedFrom']);
+   orph.forEach(id=>{const o=stored[id].st||{};Object.keys(o).forEach(k=>{if(SKIP.has(k))return;const v=o[k],b=base[k];
+     if(b&&typeof b==='object'&&!Array.isArray(b)){if(!Object.keys(b).length&&v&&typeof v==='object')base[k]=JSON.parse(JSON.stringify(v));}
+     else if(b===undefined||b===''||b===null||b===false||b===0){if(v!==undefined&&v!==''&&v!==null)base[k]=JSON.parse(JSON.stringify(v));}});MOVED.add(id);});
+   base.created=true;base.movedFrom=orph.map(id=>id.split('|')[0]);
+   stored[c.id]={meta:{u:c.u,rep:c.rep,d1:c.d1,d2:c.d2,pl:c.pl,zile:c.zile},st:base};});}
  const byId=new Map(out.map(c=>[c.id,c]));
- Object.entries(stored).forEach(([id,f])=>{if(!byId.has(id)&&f&&f.meta){const c=Object.assign({},f.meta,{id});c.d=ro(c.d1);c.zile=c.zile||[c.d1];out.push(c);byId.set(id,c);}});
+ Object.entries(stored).forEach(([id,f])=>{if(!byId.has(id)&&!MOVED.has(id)&&f&&f.meta){const c=Object.assign({},f.meta,{id});c.d=ro(c.d1);c.zile=c.zile||[c.d1];out.push(c);byId.set(id,c);}});
  JOBS=out.sort((a,b)=>a.d1.localeCompare(b.d1)||LINES.indexOf(a.u)-LINES.indexOf(b.u));
  JOBS.forEach(j=>{const f=stored[j.id]||{};ST[j.id]=Object.assign({LVD:{},DD121:{},pred:false,mahle:false,xf:0,prep:{}},f.st||{});const S=ST[j.id];if(j.u==='MP'&&!S.mahleOff&&isMahleF(j,S))S.mahle=true;if(S.pred&&!S.dest)S.dest={u:j.u,rol:'productie',d:S.predAt||j.d1,sculer:S.sculer||''};if(S.pred||Object.keys(S.LVD).length||Object.keys(S.DD121).length)S.created=true;});autoPred();}
 /* „Predat în forjă” se ia AUTOMAT: din prima zi în care reperul are piese în Forjate pe utilajul fișei (de la începutul planificării până la următoarea fișă pe același utilaj). Până atunci fișa nu e predată. */
